@@ -24,6 +24,7 @@ public sealed class JsonRuleStore : IRuleStore
 
     private readonly string _path;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private bool _saveBlocked;
 
     public string? LastLoadWarningMessage { get; private set; }
 
@@ -43,20 +44,29 @@ public sealed class JsonRuleStore : IRuleStore
             {
                 Log.Information("Rules file not found, starting empty; path={Path}", _path);
                 LastLoadWarningMessage = null;
+                _saveBlocked = false;
                 return Array.Empty<BandwidthRule>();
             }
 
             await using var stream = File.OpenRead(_path);
             var rules = await JsonSerializer.DeserializeAsync<List<BandwidthRule?>>(stream, JsonOptions, ct).ConfigureAwait(false);
+            var normalized = NormalizeRules(rules);
             LastLoadWarningMessage = null;
-            return NormalizeRules(rules);
+            _saveBlocked = false;
+            return normalized;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to load rules; path={Path}", _path);
-            var backupPath = PreserveCorruptFile(_path, ex);
+            // A sharing violation or access error does not mean the file is corrupt.
+            var backupPath = ex is JsonException ? PreserveCorruptFile(_path, ex) : null;
+            _saveBlocked = backupPath is null;
             LastLoadWarningMessage = backupPath is null
-                ? "BandwidthDesk could not read rules.json and started with an empty rule list. The original file could not be moved; check the log before saving new rules."
+                ? "BandwidthDesk could not read rules.json and started with an empty rule list. Saving rules is blocked to protect the original file. Resolve the file access problem and restart BandwidthDesk."
                 : $"BandwidthDesk could not read rules.json and started with an empty rule list. The unreadable file was preserved as {backupPath}.";
             return Array.Empty<BandwidthRule>();
         }
@@ -69,19 +79,24 @@ public sealed class JsonRuleStore : IRuleStore
     public async Task SaveAsync(IEnumerable<BandwidthRule> rules, CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct).ConfigureAwait(false);
+        string? tempPath = null;
         try
         {
+            if (_saveBlocked)
+                throw new IOException("Rules could not be loaded safely. Resolve the rules file problem and restart BandwidthDesk before saving changes.");
+
             var dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
 
-            var tempPath = _path + ".tmp";
-            var list = new List<BandwidthRule>(rules);
+            tempPath = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var list = NormalizeRules(rules);
             await using (var fs = File.Create(tempPath))
             {
                 await JsonSerializer.SerializeAsync(fs, list, JsonOptions, ct).ConfigureAwait(false);
             }
 
+            ct.ThrowIfCancellationRequested();
             File.Move(tempPath, _path, overwrite: true);
             Log.Debug("Saved {Count} rules to {Path}", list.Count, _path);
         }
@@ -92,6 +107,11 @@ public sealed class JsonRuleStore : IRuleStore
         }
         finally
         {
+            if (tempPath is not null)
+            {
+                try { File.Delete(tempPath); }
+                catch (Exception ex) { Log.Warning(ex, "Failed to clean up temporary rules file"); }
+            }
             _gate.Release();
         }
     }
@@ -99,14 +119,30 @@ public sealed class JsonRuleStore : IRuleStore
     private static List<BandwidthRule> NormalizeRules(IEnumerable<BandwidthRule?>? rules)
     {
         var normalized = new List<BandwidthRule>();
+        var ids = new HashSet<Guid>();
+        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (rules is null) return normalized;
 
         foreach (var rule in rules)
         {
             if (rule is null) continue;
-            if (rule.Id == Guid.Empty) rule.Id = Guid.NewGuid();
+            if (!Enum.IsDefined(rule.MatchKind)
+                || string.IsNullOrWhiteSpace(rule.MatchValue)
+                || rule.DownloadBytesPerSecond < 0 || rule.UploadBytesPerSecond < 0
+                || (rule.MatchKind == RuleMatchKind.ProcessId
+                    && (!int.TryParse(rule.MatchValue, out var pid) || pid <= 0)))
+                throw new JsonException("The rules file contains an invalid target or limit.");
+
+            var matchKey = $"{rule.MatchKind}:{RuleMatchNormalizer.NormalizeForComparison(rule.MatchKind, rule.MatchValue)}";
+            if (!matches.Add(matchKey))
+                throw new JsonException("The rules file contains duplicate match targets.");
+
+            if (rule.Id == Guid.Empty || !ids.Add(rule.Id))
+            {
+                do { rule.Id = Guid.NewGuid(); } while (!ids.Add(rule.Id));
+            }
             rule.Name ??= string.Empty;
-            rule.MatchValue ??= string.Empty;
+            rule.MatchValue = rule.MatchValue.Trim();
             normalized.Add(rule);
         }
 

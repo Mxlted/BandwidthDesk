@@ -120,7 +120,7 @@ Duplicate imports receive unique names, including profiles with long names. Conc
 
 ### Regression checks
 
-Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` to check profile import collisions and filename edge cases. The runner uses temporary data folders and does not start the app or packet capture.
+Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` to check profile import collisions, filename edge cases, and rule persistence/recovery. The runner uses temporary data folders and does not start the app or packet capture.
 
 ---
 
@@ -155,7 +155,7 @@ If the capture worker faults unexpectedly, BandwidthDesk closes its WinDivert ha
 | `%LOCALAPPDATA%\BandwidthDesk\profiles\<name>.json` | Saved profiles |
 | `%LOCALAPPDATA%\BandwidthDesk\logs\bandwidthdesk-YYYY-MM-DD.log` | Daily rolling log files (kept for 7 days) |
 
-If `rules.json` or `settings.json` is unreadable, BandwidthDesk preserves it beside the original as `rules.corrupt-<timestamp>.json` or `settings.corrupt-<timestamp>.json`, starts with safe defaults, and shows a warning.
+If `rules.json` contains invalid JSON, targets, or limits, BandwidthDesk preserves it as `rules.corrupt-<timestamp>.json`, starts with an empty rule set, and shows a warning. Duplicate rule IDs are repaired on load. File-access errors leave the original rules file in place and block saving until the problem is resolved and the app is restarted. Cancelled operations leave existing rules untouched. Unreadable settings are preserved as `settings.corrupt-<timestamp>.json` with a warning and safe defaults.
 
 If something's misbehaving, the log file is the first place to check. Every rule change and every error from the driver gets recorded there.
 

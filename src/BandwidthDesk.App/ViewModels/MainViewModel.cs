@@ -144,7 +144,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrWhiteSpace(_services.RuleManager.LastLoadWarningMessage))
         {
             ThemedDialog.Show(owner,
-                "Rules file was preserved",
+                "Rules could not be loaded",
                 _services.RuleManager.LastLoadWarningMessage,
                 ThemedDialogKind.Warning,
                 ThemedDialogButtons.Ok);

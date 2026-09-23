@@ -1,4 +1,7 @@
 using BandwidthDesk.App.Services;
+using BandwidthDesk.Core.Configuration;
+using BandwidthDesk.Core.Models;
+using System.Text.Json;
 
 namespace BandwidthDesk.RegressionTests;
 
@@ -11,6 +14,7 @@ internal static class Program
         try
         {
             await CheckProfileImports(root);
+            await CheckRulePersistence(root);
             Console.WriteLine("All regression checks passed.");
         }
         finally
@@ -46,6 +50,78 @@ internal static class Program
                 "Profile storage keys must be bounded and stable");
         }
         Console.WriteLine("PASS profile import collisions, concurrent imports, and filename normalization");
+    }
+
+    private static async Task CheckRulePersistence(string root)
+    {
+        var path = Path.Combine(root, "rules.json");
+        var store = new JsonRuleStore(path);
+        var id = Guid.NewGuid();
+        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new[]
+        {
+            new BandwidthRule { Id = id, MatchValue = "first", DownloadBytesPerSecond = 1024 },
+            new BandwidthRule { Id = id, MatchValue = "second", UploadBytesPerSecond = 2048 },
+        }));
+        var loaded = await store.LoadAsync();
+        Check(loaded.Count == 2 && loaded.Select(r => r.Id).Distinct().Count() == 2,
+            "Duplicate rule IDs must be repaired without losing rules");
+        await store.SaveAsync(loaded);
+        var original = await File.ReadAllTextAsync(path);
+
+        using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Check((await store.LoadAsync()).Count == 0 && store.LastLoadWarningMessage is not null,
+                "Locked rules must produce a warning");
+        }
+        await ExpectThrows<IOException>(() => store.SaveAsync(Array.Empty<BandwidthRule>()));
+        Check(await File.ReadAllTextAsync(path) == original, "Failed load must block accidental overwrite");
+        Check(!System.IO.Directory.EnumerateFiles(root, "rules.corrupt-*.json").Any(),
+            "Access errors must not quarantine valid rules");
+        await store.LoadAsync();
+        await store.SaveAsync(loaded);
+
+        using (var cts = new CancellationTokenSource())
+        {
+            IEnumerable<BandwidthRule> CancelDuringSave()
+            {
+                cts.Cancel();
+                yield return loaded[0];
+            }
+            await ExpectThrows<OperationCanceledException>(() => store.SaveAsync(CancelDuringSave(), cts.Token));
+        }
+        Check(await File.ReadAllTextAsync(path) == original, "Cancelled save must preserve existing data");
+        Check(!System.IO.Directory.EnumerateFiles(root, "*.tmp").Any(), "Cancelled save must clean temporary files");
+
+        await File.WriteAllTextAsync(path, new string(' ', 8 * 1024 * 1024) + "[]");
+        using (var cts = new CancellationTokenSource())
+        {
+            var loading = store.LoadAsync(cts.Token);
+            cts.Cancel();
+            await ExpectThrows<OperationCanceledException>(() => loading);
+        }
+        Check(File.Exists(path) && store.LastLoadWarningMessage is null,
+            "Cancelled load must not quarantine valid JSON");
+
+        await File.WriteAllTextAsync(path, "[{\"MatchValue\":\"broken\",\"DownloadBytesPerSecond\":-1}]");
+        Check((await store.LoadAsync()).Count == 0 && store.LastLoadWarningMessage is not null,
+            "Invalid persisted rules must be rejected");
+        Check(System.IO.Directory.EnumerateFiles(root, "rules.corrupt-*.json").Count() == 1,
+            "Invalid data must be preserved for recovery");
+        await store.SaveAsync(loaded);
+        await ExpectThrows<JsonException>(() => store.SaveAsync(new[]
+        {
+            new BandwidthRule { MatchValue = "chrome" },
+            new BandwidthRule { MatchValue = "CHROME.exe" },
+        }));
+        Check((await store.LoadAsync()).Count == 2, "Rejected duplicate targets must not replace stored rules");
+        Console.WriteLine("PASS rule validation, ID repair, access failures, cancellation, and corruption recovery");
+    }
+
+    private static async Task ExpectThrows<T>(Func<Task> action) where T : Exception
+    {
+        try { await action(); }
+        catch (T) { return; }
+        throw new InvalidOperationException($"Expected {typeof(T).Name}");
     }
 
     private static void Check(bool condition, string message)
