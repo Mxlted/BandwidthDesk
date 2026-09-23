@@ -116,6 +116,11 @@ The **Settings** button in the top right opens a dedicated preferences view, whe
 
 Profiles live at `%LOCALAPPDATA%\BandwidthDesk\profiles\` and are plain JSON, so they're easy to back up or share.
 Imported profiles are validated before they are stored: unsupported schemas, invalid process IDs, negative limits, empty match values, and duplicate match targets are rejected.
+Duplicate imports receive unique names, including profiles with long names. Concurrent imports never overwrite an existing profile.
+
+### Regression checks
+
+Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` to check profile import collisions and filename edge cases. The runner uses temporary data folders and does not start the app or packet capture.
 
 ---
 

@@ -29,6 +29,17 @@ public sealed class Profile
 
 public sealed class ProfileStore
 {
+    private const int MaximumStorageKeyLength = 80;
+    private readonly string _directory;
+
+    public ProfileStore() : this(Directory) { }
+
+    public ProfileStore(string directory)
+    {
+        _directory = directory;
+        System.IO.Directory.CreateDirectory(directory);
+    }
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
@@ -50,7 +61,7 @@ public sealed class ProfileStore
     {
         try
         {
-            return System.IO.Directory.EnumerateFiles(Directory, "*.json")
+            return System.IO.Directory.EnumerateFiles(_directory, "*.json")
                 .Select(Path.GetFileNameWithoutExtension)
                 .Where(n => !string.IsNullOrEmpty(n))
                 .Select(n => n!)
@@ -70,7 +81,7 @@ public sealed class ProfileStore
             throw new ArgumentException("Profile name is required.", nameof(profile));
 
         var safe = SanitizeFileName(profile.Name);
-        var path = Path.Combine(Directory, safe + ".json");
+        var path = Path.Combine(_directory, safe + ".json");
         profile.UpdatedUtc = DateTime.UtcNow;
         await WriteAsync(path, profile).ConfigureAwait(false);
         Log.Information("Saved profile {Name} -> {Path}", profile.Name, path);
@@ -78,14 +89,14 @@ public sealed class ProfileStore
 
     public async Task<Profile?> LoadAsync(string name)
     {
-        var path = Path.Combine(Directory, SanitizeFileName(name) + ".json");
+        var path = Path.Combine(_directory, SanitizeFileName(name) + ".json");
         if (!File.Exists(path)) return null;
         return await ReadAsync(path).ConfigureAwait(false);
     }
 
     public void Delete(string name)
     {
-        var path = Path.Combine(Directory, SanitizeFileName(name) + ".json");
+        var path = Path.Combine(_directory, SanitizeFileName(name) + ".json");
         if (File.Exists(path))
         {
             File.Delete(path);
@@ -111,32 +122,57 @@ public sealed class ProfileStore
         var baseName = string.IsNullOrWhiteSpace(profile.Name)
             ? Path.GetFileNameWithoutExtension(sourcePath)
             : profile.Name;
-        var name = baseName;
-        int n = 2;
-        while (taken.Contains(StorageKeyForName(name)))
-            name = $"{baseName} ({n++})";
-        profile.Name = name;
-
         // Issue fresh IDs so importing doesn't collide with existing rules.
         foreach (var r in profile.Rules)
             r.Id = Guid.NewGuid();
 
-        await SaveAsync(profile).ConfigureAwait(false);
-        return profile;
+        var baseKey = StorageKeyForName(baseName);
+        var name = baseName;
+        int n = 2;
+        while (true)
+        {
+            var key = StorageKeyForName(name);
+            if (!taken.Contains(key))
+            {
+                var path = Path.Combine(_directory, key + ".json");
+                profile.Name = name;
+                profile.UpdatedUtc = DateTime.UtcNow;
+                try
+                {
+                    // Another import may have claimed this name since enumeration.
+                    await WriteAsync(path, profile, overwrite: false).ConfigureAwait(false);
+                    return profile;
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    taken.Add(key);
+                }
+            }
+
+            var suffix = $" ({n++})";
+            name = baseKey[..Math.Min(baseKey.Length, MaximumStorageKeyLength - suffix.Length)] + suffix;
+        }
     }
 
     public static string StorageKeyForName(string name) => SanitizeFileName(name);
 
-    private static async Task WriteAsync(string path, Profile profile)
+    private static async Task WriteAsync(string path, Profile profile, bool overwrite = true)
     {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
-        var tmp = path + ".tmp";
-        await using (var fs = File.Create(tmp))
+        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            await JsonSerializer.SerializeAsync(fs, profile, Json).ConfigureAwait(false);
+            await using (var fs = File.Create(tmp))
+            {
+                await JsonSerializer.SerializeAsync(fs, profile, Json).ConfigureAwait(false);
+            }
+            File.Move(tmp, path, overwrite);
         }
-        File.Move(tmp, path, overwrite: true);
+        finally
+        {
+            if (File.Exists(tmp)) File.Delete(tmp);
+        }
     }
 
     private static async Task<Profile?> ReadAsync(string path)
@@ -206,7 +242,8 @@ public sealed class ProfileStore
         var chars = name.Select(c => invalid.Contains(c) ? '_' : c).ToArray();
         var cleaned = new string(chars).Trim().TrimEnd('.');
         if (string.IsNullOrWhiteSpace(cleaned)) cleaned = "profile";
-        if (cleaned.Length > 80) cleaned = cleaned[..80].TrimEnd();
+        if (cleaned.Length > MaximumStorageKeyLength)
+            cleaned = cleaned[..MaximumStorageKeyLength].TrimEnd(' ', '.');
 
         var stem = cleaned.Split('.')[0];
         string[] reserved =
@@ -218,6 +255,6 @@ public sealed class ProfileStore
         if (reserved.Contains(stem, StringComparer.OrdinalIgnoreCase))
             cleaned = "_" + cleaned;
 
-        return cleaned;
+        return cleaned[..Math.Min(cleaned.Length, MaximumStorageKeyLength)].TrimEnd(' ', '.');
     }
 }
