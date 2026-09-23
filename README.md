@@ -12,6 +12,7 @@ A Windows app that caps how fast individual programs can upload and download. Th
 * Watch live download and upload speeds for each program, updated every second.
 * Use the dashboard to see total traffic, visible app/process counts, active rules, and engine health at a glance.
 * Add a rule for any program (by name, full path, or a specific running instance) with separate download and upload caps. Set a cap to 0 to leave that direction unlimited; positive caps entered in the UI must be at least 1 KB/s.
+* Editing a saved rule preserves its exact byte limits; values that cannot be shown exactly in compact units use B/s. Tiny positive inputs are rejected instead of becoming unlimited.
 * Turn rules on and off with one click. Edit or delete them from a right-click menu or by double-clicking.
 * Sort the process list by name, instance count, memory, or current traffic. Hide Microsoft system processes with one checkbox so the list isn't full of `svchost.exe`.
 * Save the whole rule set as a named **profile**. Switch between profiles in a click (for example, a "Work" profile vs. a "Gaming" profile), or export them to a file and bring them to another PC.
@@ -120,7 +121,7 @@ Duplicate imports receive unique names, including profiles with long names. Conc
 
 ### Regression checks
 
-Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` to check profile import collisions, filename edge cases, and rule persistence/recovery. The runner uses temporary data folders and does not start the app or packet capture.
+Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` to check profile import collisions, filename edge cases, rule persistence/recovery, and rate-entry boundaries. The runner uses temporary data folders and does not start the app or packet capture.
 
 ---
 

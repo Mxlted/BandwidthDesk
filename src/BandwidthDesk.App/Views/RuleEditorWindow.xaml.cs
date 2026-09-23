@@ -78,13 +78,13 @@ public partial class RuleEditorWindow : Window
             unitBox.SelectedIndex = IndexOfUnit(_defaultUnit);
             return;
         }
-        // Pick the largest unit that yields a clean (>=1) value.
+        // Use a compact unit only when it preserves the exact stored byte rate.
         for (int i = 1; i >= 0; i--)
         {
             long mult = Units[i].Multiplier;
-            if (bps >= mult)
+            if (RateInput.CanDisplayCompactly(bps, mult))
             {
-                valueBox.Text = (bps / (double)mult).ToString("0.###", CultureInfo.InvariantCulture);
+                valueBox.Text = RateInput.Format(bps, mult);
                 unitBox.SelectedIndex = i;
                 return;
             }
@@ -155,7 +155,7 @@ public partial class RuleEditorWindow : Window
             long up = ParseRate(UploadValueBox.Text, UploadUnitBox.SelectedIndex);
             if (down < 0 || up < 0)
             {
-                ErrorText.Text = "Limits must be non-negative numbers.";
+                ErrorText.Text = "Use 0 for unlimited, or a positive limit of at least 1 KB/s within the supported range.";
                 return;
             }
             if ((down > 0 && down < MinimumPositiveLimitBytesPerSecond)
@@ -201,20 +201,8 @@ public partial class RuleEditorWindow : Window
 
     private static long ParseRate(string text, int unitIndex)
     {
-        if (string.IsNullOrWhiteSpace(text)) return 0;
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
-        {
-            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out v))
-                return -1;
-        }
-        if (double.IsNaN(v) || double.IsInfinity(v)) return -1;
-        if (v < 0) return -1;
-        if (v == 0) return 0;
-
         if (unitIndex < 0 || unitIndex >= Units.Length) unitIndex = 0;
-        double bytesPerSecond = v * Units[unitIndex].Multiplier;
-        if (double.IsInfinity(bytesPerSecond) || bytesPerSecond > long.MaxValue) return -1;
-        return (long)Math.Round(bytesPerSecond);
+        return RateInput.Parse(text, Units[unitIndex].Multiplier);
     }
 
     // Numeric-only input: digits + a single decimal separator.

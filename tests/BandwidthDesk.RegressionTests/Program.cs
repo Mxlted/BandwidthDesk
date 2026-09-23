@@ -2,6 +2,7 @@ using BandwidthDesk.App.Services;
 using BandwidthDesk.Core.Configuration;
 using BandwidthDesk.Core.Models;
 using System.Text.Json;
+using System.Globalization;
 
 namespace BandwidthDesk.RegressionTests;
 
@@ -15,6 +16,7 @@ internal static class Program
         {
             await CheckProfileImports(root);
             await CheckRulePersistence(root);
+            CheckRateInputs();
             Console.WriteLine("All regression checks passed.");
         }
         finally
@@ -115,6 +117,33 @@ internal static class Program
         }));
         Check((await store.LoadAsync()).Count == 2, "Rejected duplicate targets must not replace stored rules");
         Console.WriteLine("PASS rule validation, ID repair, access failures, cancellation, and corruption recovery");
+    }
+
+    private static void CheckRateInputs()
+    {
+        foreach (var rate in new long[] { 1024, 1025, 1536, 1048577, 123456789, long.MaxValue })
+        {
+            var multiplier = new long[] { 1048576, 1024, 1 }.First(m => RateInput.CanDisplayCompactly(rate, m));
+            Check(RateInput.Parse(RateInput.Format(rate, multiplier), multiplier) == rate,
+                "Opening and saving a rule must preserve its exact cap");
+        }
+        foreach (var text in new[] { "0.0001", "0.9999", "-1", "NaN", "Infinity", "1e100", "9223372036854775808" })
+            Check(RateInput.Parse(text, 1024) == -1, "Invalid or sub-minimum rates must be rejected");
+        Check(RateInput.Parse("0.000000000000000000000000000000000001", 1) == -1,
+            "Underflow must not silently disable a limit");
+        Check(RateInput.Parse("0", 1024) == 0 && RateInput.Parse("", 1) == 0,
+            "Zero and empty values must remain unlimited");
+        Check(RateInput.Parse(long.MaxValue.ToString(CultureInfo.InvariantCulture), 1) == long.MaxValue,
+            "Maximum byte rate must not overflow");
+        var culture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+            Check(RateInput.Parse("1,5", 1024) == 1536 && RateInput.Parse("1.5", 1024) == 1536,
+                "Local and invariant decimal separators must work");
+        }
+        finally { CultureInfo.CurrentCulture = culture; }
+        Console.WriteLine("PASS exact rate round trips, tiny caps, overflow, and decimal separators");
     }
 
     private static async Task ExpectThrows<T>(Func<Task> action) where T : Exception
