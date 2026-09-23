@@ -15,6 +15,7 @@ A Windows app that caps how fast individual programs can upload and download. Th
 * Editing a saved rule preserves its exact byte limits; values that cannot be shown exactly in compact units use B/s. Tiny positive inputs are rejected instead of becoming unlimited.
 * Turn rules on and off with one click. Edit or delete them from a right-click menu or by double-clicking.
 * Sort the process list by name, instance count, memory, or current traffic. Hide Microsoft system processes with one checkbox so the list isn't full of `svchost.exe`.
+* Search filters the latest process snapshot immediately. Traffic sorting updates every second, and dashboard totals include tracked traffic even when apps are hidden by search or the Microsoft filter.
 * Save the whole rule set as a named **profile**. Switch between profiles in a click (for example, a "Work" profile vs. a "Gaming" profile), or export them to a file and bring them to another PC.
 * Dark, Light, and OLED themes. The Windows 11 title bar matches the theme.
 * Adjustable refresh rate so the process list can poll faster on a fast PC or slower if you want to save CPU.
@@ -121,7 +122,7 @@ Duplicate imports receive unique names, including profiles with long names. Conc
 
 ### Regression checks
 
-Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` to check profile import collisions, filename edge cases, rule persistence/recovery, and rate-entry boundaries. The runner uses temporary data folders and does not start the app or packet capture.
+Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` to check profile import collisions, filename edge cases, rule persistence/recovery, rate-entry boundaries, and dashboard updates. The runner uses temporary data folders and a headless WPF dispatcher with a fake engine; it does not launch the app or start packet capture.
 
 ---
 

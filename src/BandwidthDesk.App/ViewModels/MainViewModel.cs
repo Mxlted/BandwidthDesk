@@ -25,6 +25,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private bool _processRefreshPending;
     private bool _initialized;
     private bool _disposed;
+    private IReadOnlyList<ProcessInfo> _lastProcessSnapshot = Array.Empty<ProcessInfo>();
 
     public ObservableCollection<ProcessGroupViewModel> ProcessGroups { get; } = new();
     public ObservableCollection<RuleRowViewModel> Rules { get; } = new();
@@ -66,14 +67,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private UserSettings _settings;
 
-    public MainViewModel(AppServices services)
+    public MainViewModel(AppServices services) : this(services, UserSettingsStore.Load()) { }
+
+    public MainViewModel(AppServices services, UserSettings settings)
     {
         _services = services;
         _ui = WpfApplication.Current.Dispatcher;
         IsElevated = App.IsElevated();
         _theme = ThemeManager.Current;
 
-        _settings = UserSettingsStore.Load();
+        _settings = settings;
         _hideMicrosoftProcesses = _settings.HideMicrosoftProcesses;
         _sortKey = _settings.ProcessSort;
         _sortDescending = _settings.ProcessSortDescending;
@@ -107,13 +110,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     public async Task InitializeAsync()
     {
-        if (_initialized) return;
+        if (_initialized || _disposed) return;
         _initialized = true;
 
         await _services.RuleManager.LoadAsync();
+        if (_disposed) return;
         SyncRulesFromManager();
         _services.RuleManager.RulesChanged += RuleManagerOnRulesChanged;
         ShowStartupPersistenceWarnings();
+        if (_disposed) return;
 
         if (IsElevated)
         {
@@ -133,7 +138,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
 
         await RefreshProcessesAsync();
-        _processTimer.Start();
+        if (!_disposed) _processTimer.Start();
     }
 
     private void RuleManagerOnRulesChanged(object? sender, EventArgs e) => SyncRulesFromManager();
@@ -189,7 +194,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         _settings.HideMicrosoftProcesses = value;
         UserSettingsStore.Save(_settings);
-        _ = RefreshProcessesAsync();
+        RebuildGroups(_lastProcessSnapshot);
     }
 
     partial void OnSelectedProcessNodeChanged(object? value) =>
@@ -241,6 +246,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanRefreshProcesses))]
     private async Task RefreshProcessesAsync()
     {
+        if (_disposed) return;
         if (IsRefreshingProcesses)
         {
             _processRefreshPending = true;
@@ -254,6 +260,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             {
                 _processRefreshPending = false;
                 var procs = await Task.Run(() => _services.ProcessService.GetProcesses(includeSystem: false));
+                if (_disposed) return;
+                _lastProcessSnapshot = procs;
                 RebuildGroups(procs);
                 LastRefreshMessage = $"Updated {DateTime.Now:h:mm:ss tt}";
             }
@@ -353,6 +361,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         ApplySortInPlace();
         VisibleApplicationCount = ProcessGroups.Count;
         VisibleProcessCount = ProcessGroups.Sum(g => g.InstanceCount);
+        if (SelectedProcessNode is ProcessGroupViewModel selectedGroup && !ProcessGroups.Contains(selectedGroup)
+            || SelectedProcessNode is ProcessRowViewModel selectedRow && !ProcessGroups.Any(g => g.Children.Contains(selectedRow)))
+            SelectedProcessNode = null;
     }
 
     private IEnumerable<ProcessGroupViewModel> SortGroups(IEnumerable<ProcessGroupViewModel> groups)
@@ -390,7 +401,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnProcessFilterChanged(string value) => _ = RefreshProcessesAsync();
+    partial void OnProcessFilterChanged(string value) => RebuildGroups(_lastProcessSnapshot);
 
     /// <summary>
     /// Returns the first existing rule (if any) that matches the given process node.
@@ -545,15 +556,16 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanDeleteRule))]
     private async Task DeleteRuleAsync()
     {
-        if (SelectedRule is null) return;
+        var selected = SelectedRule;
+        if (selected is null) return;
         var result = ThemedDialog.Show(WpfApplication.Current.MainWindow,
-            $"Delete rule '{SelectedRule.Name}'?",
+            $"Delete rule '{selected.Name}'?",
             "The rule will be removed and no longer applied.",
             ThemedDialogKind.Question, ThemedDialogButtons.YesNo);
         if (result != ThemedDialogResult.Yes) return;
         try
         {
-            await _services.RuleManager.RemoveAsync(SelectedRule.Id);
+            await _services.RuleManager.RemoveAsync(selected.Id);
         }
         catch (Exception ex)
         {
@@ -592,16 +604,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand(CanExecute = nameof(CanToggleSelectedRule))]
     private async Task ToggleSelectedRuleAsync()
     {
-        if (SelectedRule is null) return;
-        var requested = !SelectedRule.Enabled;
-        SelectedRule.Enabled = requested;
+        var selected = SelectedRule;
+        if (selected is null) return;
+        var requested = !selected.Enabled;
+        selected.Enabled = requested;
         try
         {
-            await _services.RuleManager.ToggleAsync(SelectedRule.Id, requested);
+            await _services.RuleManager.ToggleAsync(selected.Id, requested);
         }
         catch (Exception ex)
         {
-            SelectedRule.Enabled = !requested;
+            selected.Enabled = !requested;
             Log.Error(ex, "Failed to toggle selected rule");
             ThemedDialog.Show(WpfApplication.Current.MainWindow,
                 "Could not update rule",
@@ -674,7 +687,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnEngineStatusChanged(object? sender, EngineStatusChangedEventArgs e)
     {
-        _ui.Invoke(() =>
+        // Never block a packet worker waiting for the UI during shutdown.
+        DispatchEngineUpdate(() =>
         {
             EngineStatus = e.Status;
             EngineStatusMessage = e.Message ?? DescribeEngineStatus(e.Status);
@@ -713,10 +727,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnThroughput(object? sender, EngineThroughputEventArgs e)
     {
-        _ui.BeginInvoke(() =>
+        DispatchEngineUpdate(() =>
         {
+            if (EngineStatus != EngineStatus.Running) return;
             var row = Rules.FirstOrDefault(r => r.Id == e.RuleId);
-            if (row is null) return;
+            if (row is null || !row.IsActivelyLimited) return;
             row.CurrentDownloadBps = e.DownloadBytesPerSecond;
             row.CurrentUploadBps = e.UploadBytesPerSecond;
         });
@@ -728,9 +743,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         var lookup = new Dictionary<int, ProcessThroughputSample>(e.Samples.Count);
         foreach (var s in e.Samples) lookup[s.ProcessId] = s;
 
-        _ui.BeginInvoke(() =>
+        DispatchEngineUpdate(() =>
         {
-            long totalD = 0, totalU = 0;
+            if (EngineStatus != EngineStatus.Running) return;
             foreach (var group in ProcessGroups)
             {
                 foreach (var child in group.Children)
@@ -748,12 +763,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                     }
                 }
                 group.RecalcThroughput();
-                totalD += group.CurrentDownloadBps;
-                totalU += group.CurrentUploadBps;
             }
-            TotalDownloadBps = totalD;
-            TotalUploadBps = totalU;
+            // Search and visibility filters must not change dashboard traffic totals.
+            TotalDownloadBps = lookup.Values.Sum(s => s.DownloadBytesPerSecond);
+            TotalUploadBps = lookup.Values.Sum(s => s.UploadBytesPerSecond);
+            if (SortKey is ProcessSortKey.Download or ProcessSortKey.Upload)
+                ApplySortInPlace();
         });
+    }
+
+    private void DispatchEngineUpdate(Action update)
+    {
+        if (_disposed || _ui.HasShutdownStarted) return;
+        void Apply()
+        {
+            if (!_disposed) update();
+        }
+        if (_ui.CheckAccess()) Apply();
+        else _ui.BeginInvoke((Action)Apply);
     }
 
     public void Dispose()

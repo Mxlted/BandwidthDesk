@@ -3,6 +3,7 @@ using BandwidthDesk.Core.Configuration;
 using BandwidthDesk.Core.Models;
 using System.Text.Json;
 using System.Globalization;
+using System.IO;
 
 namespace BandwidthDesk.RegressionTests;
 
@@ -17,6 +18,7 @@ internal static class Program
             await CheckProfileImports(root);
             await CheckRulePersistence(root);
             CheckRateInputs();
+            DashboardChecks.Run();
             Console.WriteLine("All regression checks passed.");
         }
         finally
