@@ -1,3 +1,5 @@
+<img src="src/BandwidthDesk.App/Resources/icon.png" width="80" height="80" alt="BandwidthDesk icon" />
+
 # BandwidthDesk
 
 A Windows app that caps how fast individual programs can upload and download. Think of it like a speed limit you can apply to just Chrome, or just a Steam download, without slowing anything else down.
