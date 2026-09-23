@@ -38,9 +38,9 @@ public static class WindowChrome
 
             // Match the caption + border + text to the palette where possible. Failures are
             // ignored (older Windows builds simply won't honor these attribute IDs).
-            int caption = ToBgrInt(LookupColor(theme, captionForBg: true));
-            int border = ToBgrInt(LookupColor(theme, captionForBg: false));
-            int text = ToBgrInt(LookupTextColor(theme));
+            int caption = ToBgrInt(LookupPaletteColor("Brush.Bg", LookupColor(theme, captionForBg: true)));
+            int border = ToBgrInt(LookupPaletteColor("Brush.Border", LookupColor(theme, captionForBg: false)));
+            int text = ToBgrInt(LookupPaletteColor("Brush.Text", LookupTextColor(theme)));
             DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref caption, sizeof(int));
             DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref border, sizeof(int));
             DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, ref text, sizeof(int));
@@ -54,16 +54,21 @@ public static class WindowChrome
 
     private static MediaColor LookupColor(AppTheme theme, bool captionForBg) => theme switch
     {
-        AppTheme.Light => captionForBg ? MediaColor.FromRgb(0xFF, 0xFF, 0xFF) : MediaColor.FromRgb(0xE2, 0xE5, 0xEC),
-        AppTheme.Oled  => MediaColor.FromRgb(0x00, 0x00, 0x00),
-        _              => captionForBg ? MediaColor.FromRgb(0x1E, 0x1E, 0x24) : MediaColor.FromRgb(0x31, 0x31, 0x39),
+        AppTheme.Light => captionForBg ? MediaColor.FromRgb(0xF1, 0xF2, 0xEC) : MediaColor.FromRgb(0xD0, 0xD7, 0xC9),
+        AppTheme.Oled  => captionForBg ? MediaColor.FromRgb(0x00, 0x00, 0x00) : MediaColor.FromRgb(0x2D, 0x35, 0x29),
+        _              => captionForBg ? MediaColor.FromRgb(0x17, 0x18, 0x17) : MediaColor.FromRgb(0x3D, 0x42, 0x39),
     };
 
     private static MediaColor LookupTextColor(AppTheme theme) => theme switch
     {
-        AppTheme.Light => MediaColor.FromRgb(0x1B, 0x1D, 0x22),
-        _              => MediaColor.FromRgb(0xEC, 0xEC, 0xF1),
+        AppTheme.Light => MediaColor.FromRgb(0x22, 0x27, 0x20),
+        _              => MediaColor.FromRgb(0xF4, 0xF1, 0xE8),
     };
+
+    private static MediaColor LookupPaletteColor(string key, MediaColor fallback) =>
+        System.Windows.Application.Current?.TryFindResource(key) is System.Windows.Media.SolidColorBrush brush
+            ? brush.Color
+            : fallback;
 
     /// <summary>DWM caption/border/text attributes take a COLORREF (0x00BBGGRR), not ARGB.</summary>
     private static int ToBgrInt(MediaColor c) => (c.B << 16) | (c.G << 8) | c.R;

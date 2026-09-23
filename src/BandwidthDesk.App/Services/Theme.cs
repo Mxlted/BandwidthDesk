@@ -38,6 +38,8 @@ public static class ThemeManager
         "Brush.TextMuted",
         "Brush.TextSubtle",
         "Brush.TextOnAccent",
+        "Brush.TextOnDanger",
+        "Brush.Upload",
         "Brush.Accent",
         "Brush.AccentHover",
         "Brush.AccentPress",

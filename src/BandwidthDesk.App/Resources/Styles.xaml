@@ -9,28 +9,32 @@
         contexts (e.g. keyed styles referenced via StaticResource), preventing the
         invisible-text bug.
     -->
-    <SolidColorBrush x:Key="Brush.Bg"            Color="#FF0B0F17" />
-    <SolidColorBrush x:Key="Brush.Surface"       Color="#FF111827" />
-    <SolidColorBrush x:Key="Brush.SurfaceAlt"    Color="#FF172033" />
-    <SolidColorBrush x:Key="Brush.SurfaceHover"  Color="#FF1E2A40" />
-    <SolidColorBrush x:Key="Brush.SurfaceActive" Color="#FF25324A" />
-    <SolidColorBrush x:Key="Brush.Border"        Color="#FF263247" />
-    <SolidColorBrush x:Key="Brush.BorderStrong"  Color="#FF34435E" />
+    <SolidColorBrush x:Key="Brush.Bg"            Color="#FF171817" />
+    <SolidColorBrush x:Key="Brush.Surface"       Color="#FF212220" />
+    <SolidColorBrush x:Key="Brush.SurfaceAlt"    Color="#FF292B28" />
+    <SolidColorBrush x:Key="Brush.SurfaceHover"  Color="#FF333630" />
+    <SolidColorBrush x:Key="Brush.SurfaceActive" Color="#FF3D4239" />
+    <SolidColorBrush x:Key="Brush.Border"        Color="#FF3D4239" />
+    <SolidColorBrush x:Key="Brush.BorderStrong"  Color="#FF737D6C" />
     <SolidColorBrush x:Key="Brush.Divider"       Color="#22FFFFFF" />
-    <SolidColorBrush x:Key="Brush.Text"          Color="#FFF4F7FB" />
-    <SolidColorBrush x:Key="Brush.TextMuted"     Color="#FFA4AFC1" />
-    <SolidColorBrush x:Key="Brush.TextSubtle"    Color="#FF6F7C92" />
-    <SolidColorBrush x:Key="Brush.TextOnAccent"  Color="#FFFFFFFF" />
-    <SolidColorBrush x:Key="Brush.Accent"        Color="#FF5B8CFF" />
-    <SolidColorBrush x:Key="Brush.AccentHover"   Color="#FF74A0FF" />
-    <SolidColorBrush x:Key="Brush.AccentPress"   Color="#FF4776E8" />
-    <SolidColorBrush x:Key="Brush.AccentSoft"    Color="#335B8CFF" />
-    <SolidColorBrush x:Key="Brush.Success"       Color="#FF3DDC97" />
-    <SolidColorBrush x:Key="Brush.Warning"       Color="#FFF3B74B" />
-    <SolidColorBrush x:Key="Brush.Danger"        Color="#FFFF6B75" />
-    <SolidColorBrush x:Key="Brush.DangerSoft"    Color="#2EFF6B75" />
-    <SolidColorBrush x:Key="Brush.Selection"     Color="#335B8CFF" />
+    <SolidColorBrush x:Key="Brush.Text"          Color="#FFF4F1E8" />
+    <SolidColorBrush x:Key="Brush.TextMuted"     Color="#FFC0C5BA" />
+    <SolidColorBrush x:Key="Brush.TextSubtle"    Color="#FFA8B09F" />
+    <SolidColorBrush x:Key="Brush.TextOnAccent"  Color="#FF172517" />
+    <SolidColorBrush x:Key="Brush.Accent"        Color="#FFB0EDAF" />
+    <SolidColorBrush x:Key="Brush.AccentHover"   Color="#FFC6F4BE" />
+    <SolidColorBrush x:Key="Brush.AccentPress"   Color="#FF91D68F" />
+    <SolidColorBrush x:Key="Brush.AccentSoft"    Color="#1AB0EDAF" />
+    <SolidColorBrush x:Key="Brush.Success"       Color="#FF83CDA4" />
+    <SolidColorBrush x:Key="Brush.Warning"       Color="#FFEAC284" />
+    <SolidColorBrush x:Key="Brush.Danger"        Color="#FFF49891" />
+    <SolidColorBrush x:Key="Brush.DangerSoft"    Color="#26F49891" />
+    <SolidColorBrush x:Key="Brush.Selection"     Color="#26B0EDAF" />
     <Color x:Key="Color.Shadow">#80000000</Color>
+
+    <SolidColorBrush x:Key="Brush.TextOnDanger" Color="#FF301411" />
+
+    <SolidColorBrush x:Key="Brush.Upload" Color="#FFE4E2D9" />
 
     <!-- Reusable values -->
     <sys:Double x:Key="Radius.Sm">8</sys:Double>
@@ -47,7 +51,7 @@
 
     <!-- Text -->
     <Style TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+        <!-- Inherit foreground so button and selected-segment labels use their control's contrast color. -->
         <Setter Property="FontFamily" Value="{StaticResource Font.Default}" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />

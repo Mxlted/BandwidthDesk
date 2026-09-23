@@ -19,7 +19,7 @@ A Windows app that caps how fast individual programs can upload and download. Th
 * Sort the process list by name, instance count, memory, or current traffic. Hide Microsoft system processes with one checkbox so the list isn't full of `svchost.exe`.
 * Search filters the latest process snapshot immediately. Traffic sorting updates every second, and dashboard totals include tracked traffic even when apps are hidden by search or the Microsoft filter.
 * Save the whole rule set as a named **profile**. Switch between profiles in a click (for example, a "Work" profile vs. a "Gaming" profile), or export them to a file and bring them to another PC.
-* Dark, Light, and OLED themes. The Windows 11 title bar matches the theme.
+* Logo-matched Dark, Light, and OLED themes: warm charcoal or white surfaces, mint accents, neutral upload indicators, and distinct warning/error colors. The Windows 11 title bar follows the same palette.
 * Adjustable refresh rate so the process list can poll faster on a fast PC or slower if you want to save CPU.
 * Keyboard shortcuts for common actions: **F5** refreshes running apps and **Ctrl+N** creates a rule.
 

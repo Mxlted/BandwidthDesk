@@ -3,30 +3,32 @@
 
     <!-- True-black palette for OLED panels. Surfaces gain a hint of lift via faint greys. -->
     <SolidColorBrush x:Key="Brush.Bg"           Color="#FF000000" />
-    <SolidColorBrush x:Key="Brush.Surface"      Color="#FF05080D" />
-    <SolidColorBrush x:Key="Brush.SurfaceAlt"   Color="#FF0A101A" />
-    <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#FF111B2A" />
-    <SolidColorBrush x:Key="Brush.SurfaceActive" Color="#FF182438" />
-    <SolidColorBrush x:Key="Brush.Border"       Color="#FF172235" />
-    <SolidColorBrush x:Key="Brush.BorderStrong" Color="#FF283750" />
+    <SolidColorBrush x:Key="Brush.Surface"      Color="#FF0B0D0B" />
+    <SolidColorBrush x:Key="Brush.SurfaceAlt"   Color="#FF131612" />
+    <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#FF1C211A" />
+    <SolidColorBrush x:Key="Brush.SurfaceActive" Color="#FF282F24" />
+    <SolidColorBrush x:Key="Brush.Border"       Color="#FF2D3529" />
+    <SolidColorBrush x:Key="Brush.BorderStrong" Color="#FF64755B" />
     <SolidColorBrush x:Key="Brush.Divider"      Color="#22FFFFFF" />
 
-    <SolidColorBrush x:Key="Brush.Text"         Color="#FFFFFFFF" />
-    <SolidColorBrush x:Key="Brush.TextMuted"    Color="#FFA2ADBF" />
-    <SolidColorBrush x:Key="Brush.TextSubtle"   Color="#FF65738A" />
-    <SolidColorBrush x:Key="Brush.TextOnAccent" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="Brush.Text"         Color="#FFF4F1E8" />
+    <SolidColorBrush x:Key="Brush.TextMuted"    Color="#FFB9C3B2" />
+    <SolidColorBrush x:Key="Brush.TextSubtle"   Color="#FFA0AF97" />
+    <SolidColorBrush x:Key="Brush.TextOnAccent" Color="#FF142212" />
 
-    <SolidColorBrush x:Key="Brush.Accent"       Color="#FF6697FF" />
-    <SolidColorBrush x:Key="Brush.AccentHover"  Color="#FF80A9FF" />
-    <SolidColorBrush x:Key="Brush.AccentPress"  Color="#FF4E7DE5" />
-    <SolidColorBrush x:Key="Brush.AccentSoft"   Color="#336697FF" />
+    <SolidColorBrush x:Key="Brush.Accent"       Color="#FFA9E9A6" />
+    <SolidColorBrush x:Key="Brush.AccentHover"  Color="#FFC4F1BD" />
+    <SolidColorBrush x:Key="Brush.AccentPress"  Color="#FF8ED48B" />
+    <SolidColorBrush x:Key="Brush.AccentSoft"   Color="#18A9E9A6" />
 
-    <SolidColorBrush x:Key="Brush.Success"      Color="#FF55D690" />
-    <SolidColorBrush x:Key="Brush.Warning"      Color="#FFEAC04A" />
-    <SolidColorBrush x:Key="Brush.Danger"       Color="#FFF06A6A" />
-    <SolidColorBrush x:Key="Brush.DangerSoft"   Color="#33F06A6A" />
+    <SolidColorBrush x:Key="Brush.Success"      Color="#FF86CCA1" />
+    <SolidColorBrush x:Key="Brush.Warning"      Color="#FFEAC284" />
+    <SolidColorBrush x:Key="Brush.Danger"       Color="#FFF49891" />
+    <SolidColorBrush x:Key="Brush.DangerSoft"   Color="#26F49891" />
 
-    <SolidColorBrush x:Key="Brush.Selection"    Color="#336697FF" />
+    <SolidColorBrush x:Key="Brush.Selection"    Color="#26A9E9A6" />
 
     <Color x:Key="Color.Shadow">#A0000000</Color>
+    <SolidColorBrush x:Key="Brush.TextOnDanger" Color="#FF301411" />
+    <SolidColorBrush x:Key="Brush.Upload" Color="#FFE4E2D9" />
 </ResourceDictionary>
