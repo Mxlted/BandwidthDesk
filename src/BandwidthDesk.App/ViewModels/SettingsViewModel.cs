@@ -16,13 +16,15 @@ using Win32SaveFileDialog = Microsoft.Win32.SaveFileDialog;
 
 namespace BandwidthDesk.App.ViewModels;
 
-public sealed partial class SettingsViewModel : ObservableObject
+public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 {
     private readonly AppServices _services;
     private readonly Func<UserSettings> _getSettings;
     private readonly Action<UserSettings> _saveSettings;
 
     public ObservableCollection<string> Profiles { get; } = new();
+    public ProfileScheduler Scheduler => _services.Scheduler;
+    [ObservableProperty] private ProfileSchedule? _selectedSchedule;
 
     [ObservableProperty] private string? _selectedProfile;
     [ObservableProperty] private string _newProfileName = "";
@@ -86,6 +88,15 @@ public sealed partial class SettingsViewModel : ObservableObject
         _showTrayNotifications = s.ShowTrayNotifications;
 
         RefreshProfileList();
+        _services.ProfileApplied += OnProfileApplied;
+    }
+
+    public void Dispose() => _services.ProfileApplied -= OnProfileApplied;
+
+    private void OnProfileApplied(object? sender, UserSettings settings)
+    {
+        Theme = settings.Theme;
+        HideMicrosoftProcesses = settings.HideMicrosoftProcesses;
     }
 
     public bool IsRefreshFast    { get => ProcessRefreshSeconds == 1; set { if (value) ProcessRefreshSeconds = 1; } }
@@ -114,10 +125,13 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     partial void OnThemeChanged(AppTheme value)
     {
-        ThemeManager.Apply(value);
+        if (ThemeManager.Current != value) ThemeManager.Apply(value);
         var s = _getSettings();
-        s.Theme = value;
-        _saveSettings(s);
+        if (s.Theme != value)
+        {
+            s.Theme = value;
+            _saveSettings(s);
+        }
         OnPropertyChanged(nameof(IsThemeDark));
         OnPropertyChanged(nameof(IsThemeLight));
         OnPropertyChanged(nameof(IsThemeOled));
@@ -126,6 +140,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnHideMicrosoftProcessesChanged(bool value)
     {
         var s = _getSettings();
+        if (s.HideMicrosoftProcesses == value) return;
         s.HideMicrosoftProcesses = value;
         _saveSettings(s);
     }
@@ -187,12 +202,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
 
         var settings = _getSettings();
+        var now = DateTimeOffset.UtcNow;
         var profile = new Profile
         {
             Name = name,
             Theme = settings.Theme,
             HideMicrosoftProcesses = settings.HideMicrosoftProcesses,
-            Rules = _services.RuleManager.Rules.Select(CloneRule).ToList(),
+            Rules = _services.RuleManager.Rules.Select(r => r.CopyForProfile(now)).ToList(),
         };
 
         try
@@ -234,15 +250,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
         try
         {
-            await _services.RuleManager.ReplaceAllAsync(profile.Rules.Select(CloneRule));
-
-            var settings = _getSettings();
-            settings.Theme = profile.Theme;
-            settings.HideMicrosoftProcesses = profile.HideMicrosoftProcesses;
-            _saveSettings(settings);
-
-            Theme = profile.Theme;
-            HideMicrosoftProcesses = profile.HideMicrosoftProcesses;
+            await _services.ApplyProfileAsync(profile, _getSettings, _saveSettings);
 
             Status($"Applied profile '{profile.Name}' ({profile.Rules.Count} rules).");
         }
@@ -254,21 +262,21 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
-    private void DeleteProfile()
+    private async Task DeleteProfile()
     {
         if (string.IsNullOrEmpty(SelectedProfile)) return;
 
         var confirm = ThemedDialog.Show(
             WpfApplication.Current.Windows.OfType<Views.SettingsWindow>().FirstOrDefault(),
             $"Delete profile '{SelectedProfile}'?",
-            "This cannot be undone.",
+            "This removes the saved profile and its scheduled switches.",
             ThemedDialogKind.Warning, ThemedDialogButtons.YesNo);
         if (confirm != ThemedDialogResult.Yes) return;
 
         try
         {
-            _services.ProfileStore.Delete(SelectedProfile);
             var deleted = SelectedProfile;
+            await Scheduler.DeleteProfileAsync(deleted, _services.ProfileStore);
             RefreshProfileList();
             SelectedProfile = null;
             Status($"Deleted profile '{deleted}'.");
@@ -401,6 +409,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         var names = _services.ProfileStore.ListProfileNames();
         Profiles.Clear();
         foreach (var n in names) Profiles.Add(n);
+        AddScheduleCommand.NotifyCanExecuteChanged();
     }
 
     private void Status(string message)
@@ -409,16 +418,43 @@ public sealed partial class SettingsViewModel : ObservableObject
         Log.Information(message);
     }
 
-    private static BandwidthRule CloneRule(BandwidthRule r) => new()
+    private bool CanAddSchedule() => Profiles.Count != 0;
+    private bool HasSelectedSchedule() => SelectedSchedule is not null;
+    partial void OnSelectedScheduleChanged(ProfileSchedule? value)
     {
-        Id = Guid.NewGuid(),
-        Name = r.Name,
-        MatchKind = r.MatchKind,
-        MatchValue = r.MatchValue,
-        DownloadBytesPerSecond = r.DownloadBytesPerSecond,
-        UploadBytesPerSecond = r.UploadBytesPerSecond,
-        Enabled = r.Enabled,
-        CreatedUtc = r.CreatedUtc,
-        UpdatedUtc = r.UpdatedUtc,
-    };
+        EditScheduleCommand.NotifyCanExecuteChanged();
+        RemoveScheduleCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanAddSchedule))]
+    private void AddSchedule() => OpenScheduleEditor(null);
+
+    [RelayCommand(CanExecute = nameof(HasSelectedSchedule))]
+    private void EditSchedule() => OpenScheduleEditor(SelectedSchedule);
+
+    private void OpenScheduleEditor(ProfileSchedule? entry)
+    {
+        var editor = new ScheduleEditorWindow(Profiles, SelectedProfile, entry, Scheduler)
+        {
+            Owner = WpfApplication.Current.Windows.OfType<SettingsWindow>().FirstOrDefault(),
+        };
+        if (editor.ShowDialog() == true)
+        {
+            SelectedSchedule = Scheduler.Entries.FirstOrDefault(s => s.Id == editor.ScheduleId);
+            Status("Schedule saved.");
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedSchedule))]
+    private async Task RemoveSchedule()
+    {
+        if (SelectedSchedule is not { } entry) return;
+        try
+        {
+            await Scheduler.RemoveAsync(entry.Id);
+            SelectedSchedule = null;
+            Status("Schedule removed.");
+        }
+        catch (Exception ex) { Status("Could not remove schedule. " + ex.Message); }
+    }
 }

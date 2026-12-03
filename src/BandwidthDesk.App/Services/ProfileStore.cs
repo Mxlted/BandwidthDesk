@@ -158,6 +158,9 @@ public sealed class ProfileStore
 
     private static async Task WriteAsync(string path, Profile profile, bool overwrite = true)
     {
+        // Older versions reject v2 instead of silently turning a timed cap into a permanent one.
+        if (profile.SchemaVersion == "1" && profile.Rules?.Any(r => r?.DurationMinutes is not null) == true)
+            profile.SchemaVersion = "2";
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) System.IO.Directory.CreateDirectory(dir);
         var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -195,7 +198,7 @@ public sealed class ProfileStore
         if (profile is null) return null;
 
         profile.SchemaVersion ??= "1";
-        if (!string.Equals(profile.SchemaVersion, "1", StringComparison.Ordinal))
+        if (profile.SchemaVersion is not ("1" or "2"))
             return null;
         if (!Enum.IsDefined(profile.Theme))
             return null;
@@ -211,12 +214,14 @@ public sealed class ProfileStore
                 if (!Enum.IsDefined(rule.MatchKind)
                     || string.IsNullOrWhiteSpace(rule.MatchValue)
                     || rule.DownloadBytesPerSecond < 0
-                    || rule.UploadBytesPerSecond < 0)
+                    || rule.UploadBytesPerSecond < 0 || rule.DurationMinutes is <= 0)
                 {
                     return null;
                 }
 
                 if (rule.Id == Guid.Empty) rule.Id = Guid.NewGuid();
+                // Profiles store the duration as a template. A deadline belongs to a running rule set.
+                rule.ExpiresAtUtc = null;
                 rule.Name ??= string.Empty;
                 rule.MatchValue = rule.MatchValue.Trim();
                 if (rule.MatchKind == RuleMatchKind.ProcessId

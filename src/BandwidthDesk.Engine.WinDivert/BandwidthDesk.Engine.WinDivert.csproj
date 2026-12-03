@@ -8,6 +8,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\BandwidthDesk.Core\BandwidthDesk.Core.csproj" />
+    <InternalsVisibleTo Include="BandwidthDesk.RegressionTests" />
   </ItemGroup>
 
   <ItemGroup>

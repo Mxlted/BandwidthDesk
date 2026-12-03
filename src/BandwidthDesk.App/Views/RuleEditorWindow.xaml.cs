@@ -14,11 +14,12 @@ namespace BandwidthDesk.App.Views;
 
 public partial class RuleEditorWindow : Window
 {
-    private const long MinimumPositiveLimitBytesPerSecond = 1024;
-
     private readonly BandwidthRule _draft;
     private readonly IReadOnlyList<BandwidthRule> _existingRules;
     private readonly RateUnit _defaultUnit;
+    private readonly Dictionary<RuleMatchKind, string> _targets;
+    private RuleMatchKind? _shownKind;
+    private readonly bool _expiredAtOpen;
     public BandwidthRule? Result { get; private set; }
 
     // Order is significant: indexes into Units[] are persisted in unit ComboBoxes,
@@ -35,18 +36,29 @@ public partial class RuleEditorWindow : Window
     {
     }
 
-    public RuleEditorWindow(BandwidthRule draft, IReadOnlyList<BandwidthRule> existingRules, RateUnit defaultUnit)
+    public RuleEditorWindow(BandwidthRule draft, IReadOnlyList<BandwidthRule> existingRules, RateUnit defaultUnit,
+        IReadOnlyDictionary<RuleMatchKind, string>? targets = null)
     {
+        _targets = targets is null ? new() : new(targets);
+        _targets[draft.MatchKind] = draft.MatchValue;
         InitializeComponent();
         _draft = draft;
         _existingRules = existingRules;
         _defaultUnit = defaultUnit;
         HeaderText.Text = existingRules.Any(r => r.Id == draft.Id)
             ? "Edit bandwidth rule"
-            : "Create a bandwidth rule";
+            : "New bandwidth rule";
+        Title = HeaderText.Text;
 
         NameBox.Text = draft.Name;
-        EnabledBox.IsChecked = draft.Enabled;
+        _expiredAtOpen = draft.IsExpired(DateTimeOffset.UtcNow);
+        EnabledBox.IsChecked = draft.Enabled && !_expiredAtOpen;
+        TimedBox.IsChecked = draft.DurationMinutes.HasValue;
+        if (draft.DurationMinutes is { } minutes) DurationBox.Text = minutes.ToString(CultureInfo.CurrentCulture);
+        if (draft.ExpiresAtUtc is { } end)
+            DeadlineHint.Text = _expiredAtOpen ? "This limit ended. Enable it to start a new timer."
+                : $"Current timer ends {end.ToLocalTime():g}. Changing the duration starts a new timer.";
+        else DeadlineHint.Visibility = Visibility.Collapsed;
 
         foreach (ComboBoxItem item in MatchKindBox.Items)
         {
@@ -57,7 +69,6 @@ public partial class RuleEditorWindow : Window
             }
         }
         if (MatchKindBox.SelectedItem is null) MatchKindBox.SelectedIndex = 0;
-        MatchValueBox.Text = draft.MatchValue;
 
         foreach (var (label, _, _) in Units)
         {
@@ -68,6 +79,15 @@ public partial class RuleEditorWindow : Window
         ApplyValueAndUnit(UploadValueBox, UploadUnitBox, draft.UploadBytesPerSecond);
 
         WindowChrome.ApplyTheme(this, ThemeManager.Current);
+        void ThemeChanged(object? sender, AppTheme theme) => WindowChrome.ApplyTheme(this, theme);
+        ThemeManager.Changed += ThemeChanged;
+        Closed += (_, _) => ThemeManager.Changed -= ThemeChanged;
+        ContentRendered += (_, _) =>
+        {
+            var firstField = string.IsNullOrWhiteSpace(MatchValueBox.Text) ? MatchValueBox : DownloadValueBox;
+            firstField.Focus();
+            firstField.SelectAll();
+        };
     }
 
     private void ApplyValueAndUnit(WpfTextBox valueBox, WpfComboBox unitBox, long bps)
@@ -102,17 +122,41 @@ public partial class RuleEditorWindow : Window
 
     private void MatchKindBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (MatchValueLabel is null) return;
-        if (MatchKindBox.SelectedItem is ComboBoxItem item)
+        if (MatchValueBox is null || MatchKindBox.SelectedItem is not ComboBoxItem item) return;
+        var kind = Enum.Parse<RuleMatchKind>((string)item.Tag);
+        if (_shownKind is { } previous) _targets[previous] = MatchValueBox.Text;
+        _shownKind = kind;
+        MatchValueBox.Text = _targets.GetValueOrDefault(kind, "");
+        (MatchValueLabel.Text, TargetHint.Text) = kind switch
         {
-            MatchValueLabel.Text = (string)item.Tag switch
-            {
-                "ExecutableName" => "Executable name (e.g. chrome.exe)",
-                "ProcessId" => "Process id (e.g. 1234)",
-                "ExecutablePath" => "Full executable path",
-                _ => "Value",
-            };
-        }
+            RuleMatchKind.ProcessId => ("PROCESS ID", "Applies to this process ID. Windows can reuse it after the process exits."),
+            RuleMatchKind.ExecutablePath => ("EXECUTABLE PATH", "Choose a program file or enter its full path."),
+            _ => ("EXECUTABLE NAME", "Matches every instance of this name, for example chrome.exe."),
+        };
+        BrowseButton.Visibility = kind == RuleMatchKind.ExecutablePath ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ClearValidation(object sender, RoutedEventArgs e)
+    {
+        if (ErrorText is not null) ErrorText.Text = "";
+    }
+
+    private void Browse_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose a program",
+            Filter = "Programs (*.exe)|*.exe|All files (*.*)|*.*",
+        };
+        if (dialog.ShowDialog(this) == true) MatchValueBox.Text = dialog.FileName;
+    }
+
+    private void ShowFieldError(string message, WpfTextBox field)
+    {
+        ErrorText.Text = message;
+        field.Focus();
+        field.SelectAll();
+        field.BringIntoView();
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e)
@@ -130,13 +174,13 @@ public partial class RuleEditorWindow : Window
             var value = MatchValueBox.Text.Trim();
             if (string.IsNullOrWhiteSpace(value))
             {
-                ErrorText.Text = "Match value is required.";
+                ShowFieldError("Enter a target for this rule.", MatchValueBox);
                 return;
             }
             if (kind == RuleMatchKind.ProcessId
                 && (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pid) || pid <= 0))
             {
-                ErrorText.Text = "Process id must be a positive integer.";
+                ShowFieldError("Enter a positive process ID.", MatchValueBox);
                 return;
             }
 
@@ -147,7 +191,7 @@ public partial class RuleEditorWindow : Window
                 RuleMatchNormalizer.MatchValuesEqual(kind, r.MatchValue, value));
             if (dup is not null)
             {
-                ErrorText.Text = $"A rule already exists for this {DescribeKind(kind)} ('{dup.Name}'). Edit that rule instead.";
+                ShowFieldError($"“{dup.Name}” already uses this {DescribeKind(kind)}.", MatchValueBox);
                 return;
             }
 
@@ -155,16 +199,21 @@ public partial class RuleEditorWindow : Window
             long up = ParseRate(UploadValueBox.Text, UploadUnitBox.SelectedIndex);
             if (down < 0 || up < 0)
             {
-                ErrorText.Text = "Use 0 for unlimited, or a positive limit of at least 1 KB/s within the supported range.";
+                ShowFieldError("Enter 0 or a supported rate of at least 1 KB/s.", down < 0 ? DownloadValueBox : UploadValueBox);
                 return;
             }
-            if ((down > 0 && down < MinimumPositiveLimitBytesPerSecond)
-                || (up > 0 && up < MinimumPositiveLimitBytesPerSecond))
+            int? duration = null;
+            if (TimedBox.IsChecked == true)
             {
-                ErrorText.Text = "Positive limits must be at least 1 KB/s. Use 0 to leave a direction unlimited.";
-                return;
+                if (!int.TryParse(DurationBox.Text, out int minutes) || minutes <= 0)
+                {
+                    ShowFieldError("Enter a whole number of minutes greater than zero.", DurationBox);
+                    return;
+                }
+                duration = minutes;
             }
-
+            _draft.DurationMinutes = duration;
+            if (_expiredAtOpen) _draft.ExpiresAtUtc = null;
             _draft.Name = string.IsNullOrWhiteSpace(NameBox.Text) ? value : NameBox.Text.Trim();
             _draft.MatchKind = kind;
             _draft.MatchValue = NormalizeForStorage(kind, value);

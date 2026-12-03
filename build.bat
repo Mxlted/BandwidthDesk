@@ -129,7 +129,7 @@ rem  Helpers
 rem ============================================================================
 
 :read_version
-set "APPVER=0.3.0"
+set "APPVER=0.4.0"
 set "VERFILE=%TEMP%\bandwidthdesk_ver.txt"
 if exist "%VERFILE%" del /f /q "%VERFILE%" >nul 2>nul
 powershell -NoProfile -ExecutionPolicy Bypass -Command "([xml](Get-Content -Raw '%ROOT%\Directory.Build.props')).Project.PropertyGroup.Version | Out-File -Encoding ascii -NoNewline '%VERFILE%'" >nul 2>nul
@@ -165,6 +165,10 @@ if not exist "%PUBDIR%\WinDivert64.sys" (
   echo [build]          Drop WinDivert64.sys in "%NATIVE%\" and re-run.
 )
 
+rem Keep the upstream WinDivert terms with the packaged runtime.
+copy /Y "%ROOT%\native\WinDivert-LICENSE.txt" "%PUBDIR%\WinDivert-LICENSE.txt" >nul
+if errorlevel 1 exit /b 1
+
 rem Include LICENSE + README so the portable drop is self-explanatory.
 if exist "%ROOT%\LICENSE"   copy /Y "%ROOT%\LICENSE"   "%PUBDIR%\LICENSE.txt" >nul
 if exist "%ROOT%\README.md" copy /Y "%ROOT%\README.md" "%PUBDIR%\README.md"   >nul
@@ -173,7 +177,7 @@ echo [build] Publish OK: "%PUBDIR%"
 exit /b 0
 
 :do_portable
-if not defined APPVER set "APPVER=0.3.0"
+if not defined APPVER set "APPVER=0.4.0"
 set "ZIPNAME=BandwidthDesk-%APPVER%-portable-x64.zip"
 set "ZIPPATH=%BUILDROOT%\%ZIPNAME%"
 if exist "%ZIPPATH%" del /F /Q "%ZIPPATH%"
@@ -188,7 +192,7 @@ echo [build] Portable OK: "%ZIPPATH%"
 exit /b 0
 
 :do_installer
-if not defined APPVER set "APPVER=0.3.0"
+if not defined APPVER set "APPVER=0.4.0"
 call :find_iscc
 if not defined ISCC (
   echo.

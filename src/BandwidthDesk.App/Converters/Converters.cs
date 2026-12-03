@@ -3,9 +3,19 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
 using BandwidthDesk.App.Services;
-using BandwidthDesk.Core.Throttling;
 
 namespace BandwidthDesk.App.Converters;
+
+/// <summary>Restores selection when live sorting gives a process a new tree container.</summary>
+public sealed class ProcessSelectionConverter : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture) =>
+        values.Length == 2 && values[0] is not null && values[0] != DependencyProperty.UnsetValue
+        && ReferenceEquals(values[0], values[1]);
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
 
 /// <summary>
 /// MultiValue: [header label, this column's sort key (string), current sort key, descending].
@@ -81,43 +91,6 @@ public sealed class BoolToVisibilityConverter : IValueConverter
         bool invert = parameter is string s && s.Equals("invert", StringComparison.OrdinalIgnoreCase);
         if (invert) b = !b;
         return b ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-        => throw new NotSupportedException();
-}
-
-/// <summary>
-/// Returns the muted text brush when rate == 0, the accent brush when there's traffic.
-/// Looked up at use time from the current theme via Application.Current.Resources.
-/// </summary>
-public sealed class RateActivityConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        long v = value is null ? 0 : System.Convert.ToInt64(value, CultureInfo.InvariantCulture);
-        string key = v > 0 ? "Brush.Text" : "Brush.TextSubtle";
-        return System.Windows.Application.Current?.TryFindResource(key) ?? System.Windows.DependencyProperty.UnsetValue;
-    }
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-        => throw new NotSupportedException();
-}
-
-public sealed class EngineStatusToBrushConverter : IValueConverter
-{
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-    {
-        string key = value is EngineStatus s
-            ? s switch
-            {
-                EngineStatus.Running => "Brush.Success",
-                EngineStatus.Starting => "Brush.Warning",
-                EngineStatus.Faulted => "Brush.Danger",
-                _ => "Brush.TextSubtle",
-            }
-            : "Brush.TextSubtle";
-        return System.Windows.Application.Current?.TryFindResource(key) ?? System.Windows.DependencyProperty.UnsetValue;
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)

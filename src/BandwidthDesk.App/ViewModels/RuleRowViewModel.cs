@@ -9,22 +9,24 @@ public sealed partial class RuleRowViewModel : ObservableObject
     public BandwidthRule Rule { get; private set; }
 
     [ObservableProperty] private bool _enabled;
+    [ObservableProperty] private bool _isExpired;
+    [ObservableProperty] private int _priority;
     [ObservableProperty] private long _currentDownloadBps;
     [ObservableProperty] private long _currentUploadBps;
 
     public RuleRowViewModel(BandwidthRule rule)
     {
         Rule = rule;
-        _enabled = rule.Enabled;
+        RefreshLifetime(DateTimeOffset.UtcNow);
     }
 
     public Guid Id => Rule.Id;
     public string Name => string.IsNullOrWhiteSpace(Rule.Name) ? Rule.MatchValue : Rule.Name;
     public string MatchSummary => Rule.MatchKind switch
     {
-        RuleMatchKind.ExecutableName => $"Exe: {Rule.MatchValue}",
-        RuleMatchKind.ProcessId => $"PID: {Rule.MatchValue}",
-        RuleMatchKind.ExecutablePath => $"Path: {Rule.MatchValue}",
+        RuleMatchKind.ExecutableName => $"App name · {Rule.MatchValue}",
+        RuleMatchKind.ProcessId => $"Process ID · {Rule.MatchValue}",
+        RuleMatchKind.ExecutablePath => $"File · {Rule.MatchValue}",
         _ => Rule.MatchValue,
     };
     public long DownloadBytesPerSecond => Rule.DownloadBytesPerSecond;
@@ -32,13 +34,31 @@ public sealed partial class RuleRowViewModel : ObservableObject
     public bool HasDownloadLimit => Rule.DownloadBytesPerSecond > 0;
     public bool HasUploadLimit => Rule.UploadBytesPerSecond > 0;
     public bool IsActivelyLimited => Enabled && (HasDownloadLimit || HasUploadLimit);
+    public bool IsTemporary => Rule.DurationMinutes.HasValue;
+    public string LifetimeText => Rule.ExpiresAtUtc is { } end
+        ? $"{(IsExpired ? "Ended" : "Ends")} {end.ToLocalTime():g}"
+        : $"{Rule.DurationMinutes} min when enabled";
+
+    public bool RefreshLifetime(DateTimeOffset now)
+    {
+        var expired = Rule.IsExpired(now);
+        var changed = expired != IsExpired;
+        IsExpired = expired;
+        Enabled = Rule.Enabled && !expired;
+        if (changed)
+        {
+            CurrentDownloadBps = CurrentUploadBps = 0;
+            OnPropertyChanged(nameof(LifetimeText));
+        }
+        return changed;
+    }
 
     partial void OnEnabledChanged(bool value) => OnPropertyChanged(nameof(IsActivelyLimited));
 
     public void UpdateRule(BandwidthRule rule)
     {
         Rule = rule;
-        Enabled = rule.Enabled;
+        RefreshLifetime(DateTimeOffset.UtcNow);
         if (!IsActivelyLimited)
         {
             CurrentDownloadBps = 0;
@@ -52,11 +72,7 @@ public sealed partial class RuleRowViewModel : ObservableObject
         OnPropertyChanged(nameof(HasDownloadLimit));
         OnPropertyChanged(nameof(HasUploadLimit));
         OnPropertyChanged(nameof(IsActivelyLimited));
-    }
-
-    public void NotifyThemeChanged()
-    {
-        OnPropertyChanged(nameof(CurrentDownloadBps));
-        OnPropertyChanged(nameof(CurrentUploadBps));
+        OnPropertyChanged(nameof(IsTemporary));
+        OnPropertyChanged(nameof(LifetimeText));
     }
 }

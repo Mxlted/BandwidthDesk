@@ -25,7 +25,7 @@ internal static class DashboardChecks
         thread.Start();
         if (!thread.Join(TimeSpan.FromSeconds(15))) throw new TimeoutException("Dashboard checks timed out");
         if (error is not null) throw new InvalidOperationException("Dashboard checks failed", error);
-        Console.WriteLine("PASS dashboard totals, live sorting, cached search, and disposed callbacks");
+        Console.WriteLine("PASS dashboard totals, traffic history, enforcement status, live sorting, cached search, and disposed callbacks");
     }
 
     private static void CheckDashboard()
@@ -51,9 +51,36 @@ internal static class DashboardChecks
         vm.ProcessFilter = " ";
         var alpha = vm.ProcessGroups.Single(g => g.Name == "alpha");
         var beta = vm.ProcessGroups.Single(g => g.Name == "beta");
+        var sharedName = new ProcessGroupViewModel("editor") { ExecutablePath = @"C:\One\editor.exe" };
+        sharedName.Children.Add(new(new ProcessInfo(201, "editor", sharedName.ExecutablePath, null, null, 0, false)));
+        var pathRule = new RuleRowViewModel(new BandwidthRule { MatchKind = RuleMatchKind.ExecutablePath, MatchValue = sharedName.ExecutablePath });
+        vm.Rules.Add(pathRule);
+        Check(vm.FindRuleForProcess(sharedName) == pathRule, "A group with one common path can match a path rule");
+        sharedName.Children.Add(new(new ProcessInfo(202, "editor", @"C:\Two\editor.exe", null, null, 0, false)));
+        Check(vm.FindRuleForProcess(sharedName) is null && vm.FindRuleForProcess(sharedName.Children[0]) == pathRule,
+            "A path-specific limit must not appear to cover a group from multiple installations");
+        var instanceRule = new RuleRowViewModel(new BandwidthRule
+        {
+            Name = "Editor instance", MatchKind = RuleMatchKind.ProcessId, MatchValue = "201", DownloadBytesPerSecond = 2048,
+        }) { Priority = 2 };
+        vm.Rules.Add(instanceRule);
+        vm.SelectedProcessNode = sharedName;
+        Check(vm.SelectedRuleSummary.Contains("differ by instance"), "A grouped app must disclose differing effective limits");
+        vm.SelectedProcessNode = sharedName.Children[0];
+        Check(vm.SelectedRuleSummary.Contains("#2 Editor instance") && vm.FindRuleForProcess(vm.SelectedProcessNode) == instanceRule,
+            "The preview and edit action prefer the effective rule over a higher uncapped match");
+        vm.Rules.Remove(instanceRule);
+        vm.Rules.Add(new(new BandwidthRule { MatchValue = "alpha", DownloadBytesPerSecond = 1024 }));
+        vm.Rules.Add(new(new BandwidthRule { MatchValue = "beta" }));
+        vm.Rules.Add(new(new BandwidthRule { MatchValue = "gamma", UploadBytesPerSecond = 2048, Enabled = false }));
+        Check(vm.ActiveRuleCount == 0, "Saved limits must not appear active when the engine is stopped");
         engine.SetStatus(EngineStatus.Running);
+        Check(vm.ActiveRuleCount == 1, "Only enabled rules with a cap count while running");
         engine.Emit(new(101, 100, 10), new(102, 200, 20), new(103, 300, 30));
         Check(vm.TotalDownloadBps == 600 && vm.TotalUploadBps == 60, "Totals must include hidden applications");
+        Check(vm.TrafficHistory.PeakBytesPerSecond == 600 && vm.TrafficHistory.Download.Single().Y == 0
+            && Math.Abs(vm.TrafficHistory.Upload.Single().Y - TrafficHistory.PlotHeight * 0.9) < 0.001,
+            "Download and upload histories must share a scale and include filtered traffic");
         Check(vm.ProcessGroups[0] == beta, "Live traffic must reorder the process list");
         engine.Emit(new(101, 400, 10), new(102, 200, 20));
         Check(vm.ProcessGroups[0] == alpha, "Sorting must follow each throughput tick");
@@ -66,12 +93,20 @@ internal static class DashboardChecks
         vm.ProcessFilter = "alpha";
         Check(vm.ProcessGroups.Count == 1 && vm.ProcessGroups[0].Name == "alpha",
             "Changing search must restore matching cached processes immediately");
+        Check(vm.ProcessGroups[0].CurrentDownloadBps == 400 && vm.TrafficHistory.Download.Count == 2,
+            "Restoring a hidden process must restore its latest rate without inventing a history sample");
+        for (int i = 0; i < 80; i++) engine.Emit(new ProcessThroughputSample(101, 0, 0));
+        Check(vm.TrafficHistory.Download.Count == 61 && vm.TrafficHistory.Upload.Last().Y == TrafficHistory.PlotHeight,
+            "The rolling chart must stay bounded and record idle samples");
 
         Check(Task.Run(() => engine.SetStatus(EngineStatus.Faulted)).Wait(TimeSpan.FromSeconds(2)),
             "Engine status notifications must not block workers on the UI");
         Application.Current.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         engine.Emit(new ProcessThroughputSample(101, 999, 999));
         Check(vm.TotalDownloadBps == 0, "Late samples must not revive faulted engine activity");
+        Check(vm.ActiveRuleCount == 0 && vm.TrafficHistory.PeakBytesPerSecond == 0
+            && vm.TrafficHistory.Download.Count == 0 && vm.TrafficHistory.Upload.Count == 0,
+            "Engine failure must clear both traces and the active rule count");
         engine.SetStatus(EngineStatus.Running);
         engine.Emit(new ProcessThroughputSample(101, 600, 60));
 

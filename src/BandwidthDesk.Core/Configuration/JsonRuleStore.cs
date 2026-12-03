@@ -129,6 +129,8 @@ public sealed class JsonRuleStore : IRuleStore
             if (!Enum.IsDefined(rule.MatchKind)
                 || string.IsNullOrWhiteSpace(rule.MatchValue)
                 || rule.DownloadBytesPerSecond < 0 || rule.UploadBytesPerSecond < 0
+                || rule.DurationMinutes is <= 0
+                || (rule.ExpiresAtUtc.HasValue != (rule.Enabled && rule.DurationMinutes.HasValue))
                 || (rule.MatchKind == RuleMatchKind.ProcessId
                     && (!int.TryParse(rule.MatchValue, out var pid) || pid <= 0)))
                 throw new JsonException("The rules file contains an invalid target or limit.");

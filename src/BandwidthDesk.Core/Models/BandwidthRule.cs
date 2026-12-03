@@ -36,6 +36,26 @@ public sealed class BandwidthRule
 
     public bool Enabled { get; set; } = true;
 
+    /// <summary>A timed rule gets a new deadline each time it is enabled or applied from a profile.</summary>
+    public int? DurationMinutes { get; set; }
+    public DateTimeOffset? ExpiresAtUtc { get; set; }
+
+    public bool IsExpired(DateTimeOffset now) => ExpiresAtUtc is { } end && end <= now;
+
+    public void StartDuration(DateTimeOffset now) =>
+        ExpiresAtUtc = Enabled && DurationMinutes is { } minutes ? now.ToUniversalTime().AddMinutes(minutes) : null;
+
+    public BandwidthRule Copy() => (BandwidthRule)MemberwiseClone();
+
+    public BandwidthRule CopyForProfile(DateTimeOffset now)
+    {
+        var copy = Copy();
+        copy.Id = Guid.NewGuid();
+        copy.Enabled = Enabled && !IsExpired(now);
+        copy.ExpiresAtUtc = null;
+        return copy;
+    }
+
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedUtc { get; set; } = DateTime.UtcNow;
 

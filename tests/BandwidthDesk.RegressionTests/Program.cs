@@ -9,14 +9,24 @@ namespace BandwidthDesk.RegressionTests;
 
 internal static class Program
 {
-    private static async Task Main()
+    private static async Task Main(string[] args)
     {
         var root = Path.Combine(Path.GetTempPath(), "BandwidthDesk-tests-" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(root);
         try
         {
+            if (args is ["--live-loopback"] or ["--live-loopback", _])
+            {
+                using var log = args.Length == 2 ? new StreamWriter(args[1]) { AutoFlush = true } : null;
+                if (log is not null) Console.SetOut(log);
+                try { await LiveLoopbackChecks.Run(root); }
+                catch (Exception ex) { Console.WriteLine(ex); Environment.ExitCode = 1; }
+                return;
+            }
             await CheckProfileImports(root);
             await CheckRulePersistence(root);
+            await RuleFeatureChecks.Run(root);
+            await ScheduleChecks.Run(root);
             CheckRateInputs();
             DashboardChecks.Run();
             Console.WriteLine("All regression checks passed.");

@@ -544,12 +544,12 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
         if (outbound)
         {
             if (ruleState.UploadBucket is { } up)
-                return new PacketSchedule(up.Reserve(bytes), pid, bytes, true, ruleState, up);
+                return new PacketSchedule(ruleState.LimitDelay(up.Reserve(bytes)), pid, bytes, true, ruleState, up);
         }
         else
         {
             if (ruleState.DownloadBucket is { } down)
-                return new PacketSchedule(down.Reserve(bytes), pid, bytes, false, ruleState, down);
+                return new PacketSchedule(ruleState.LimitDelay(down.Reserve(bytes)), pid, bytes, false, ruleState, down);
         }
 
         return new PacketSchedule(nowTicks, pid, bytes, outbound, ruleState, null);
@@ -666,7 +666,7 @@ internal sealed class CompiledRules
         var list = new List<RuleState>(rules.Count);
         foreach (var r in rules)
         {
-            if (!r.Enabled) continue;
+            if (!r.Enabled || r.IsExpired(DateTimeOffset.UtcNow)) continue;
             if (r.DownloadBytesPerSecond <= 0 && r.UploadBytesPerSecond <= 0) continue;
             list.Add(new RuleState(r));
         }
@@ -707,6 +707,8 @@ internal sealed class RuleState
 
     private readonly RuleMatchKind _kind;
     private readonly string _value;
+    private readonly DateTimeOffset? _expiresAtUtc;
+    private long _queuedDeadlineTicks;
 
     // Cached matched pids -> result, refreshed when needed.
     private readonly ConcurrentDictionary<int, PidMatchCacheEntry> _pidMatchCache = new();
@@ -717,6 +719,7 @@ internal sealed class RuleState
         RuleId = r.Id;
         _kind = r.MatchKind;
         _value = RuleMatchNormalizer.NormalizeForComparison(r.MatchKind, r.MatchValue);
+        _expiresAtUtc = r.ExpiresAtUtc;
 
         if (r.DownloadBytesPerSecond > 0)
             DownloadBucket = new TokenBucket(r.DownloadBytesPerSecond, CalculateBurstCapacity(r.DownloadBytesPerSecond));
@@ -732,6 +735,7 @@ internal sealed class RuleState
 
     public bool Matches(int pid)
     {
+        if (_expiresAtUtc is { } end && DateTimeOffset.UtcNow >= end) return false;
         long now = Stopwatch.GetTimestamp();
         if (_pidMatchCache.TryGetValue(pid, out var cached)
             && Stopwatch.GetElapsedTime(cached.Timestamp, now) < PidMatchCacheTtl)
@@ -780,6 +784,22 @@ internal sealed class RuleState
 
         _pidMatchCache[pid] = new PidMatchCacheEntry(result, now);
         return result;
+    }
+
+    // Even packets already paced by this rule may only be held until its deadline.
+    public long LimitDelay(long dueTicks)
+    {
+        if (_expiresAtUtc is not { } end) return dueTicks;
+        long now = Stopwatch.GetTimestamp();
+        var remaining = end - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero) return now;
+        if (dueTicks <= now || Stopwatch.GetElapsedTime(now, dueTicks) <= remaining) return dueTicks;
+        // Use one queue priority for the deadline so the queue's sequence number preserves arrival order.
+        // Reading the two clocks separately introduces jitter. Re-anchor only after a material clock adjustment.
+        var deadline = now + (long)(remaining.TotalSeconds * Stopwatch.Frequency);
+        if (_queuedDeadlineTicks == 0 || Math.Abs(deadline - _queuedDeadlineTicks) > Stopwatch.Frequency / 10)
+            _queuedDeadlineTicks = deadline;
+        return Math.Min(dueTicks, _queuedDeadlineTicks);
     }
 
     private readonly record struct PidMatchCacheEntry(bool Matches, long Timestamp);

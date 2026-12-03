@@ -2,10 +2,12 @@ using System;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using BandwidthDesk.App.Services;
 using BandwidthDesk.App.ViewModels;
+using ButtonBase = System.Windows.Controls.Primitives.ButtonBase;
 using WpfListBoxItem = System.Windows.Controls.ListBoxItem;
 using WpfTreeViewItem = System.Windows.Controls.TreeViewItem;
 
@@ -15,6 +17,7 @@ public partial class MainWindow : Window
 {
     public MainViewModel ViewModel { get; }
     private bool _allowClose;
+    private WindowState _lastVisibleState = WindowState.Normal;
 
     public MainWindow()
     {
@@ -25,7 +28,7 @@ public partial class MainWindow : Window
         // Win11 title-bar follows the app palette via DWM. Required when elevated since the
         // "Administrator: " caption is the most visible chunk of system chrome.
         WindowChrome.ApplyTheme(this, ThemeManager.Current);
-        ThemeManager.Changed += (_, t) => Dispatcher.Invoke(() => WindowChrome.ApplyTheme(this, t));
+        ThemeManager.Changed += ThemeManager_Changed;
         App.Services.TrayIcon.RestoreRequested += TrayIcon_RestoreRequested;
         App.Services.TrayIcon.ExitRequested += TrayIcon_ExitRequested;
         App.Services.TrayIcon.ApplySettings(UserSettingsStore.Load());
@@ -40,8 +43,13 @@ public partial class MainWindow : Window
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
+        if (WindowState != WindowState.Minimized)
+        {
+            _lastVisibleState = WindowState;
+            return;
+        }
         var settings = UserSettingsStore.Load();
-        if (WindowState == WindowState.Minimized && settings.MinimizeToTray)
+        if (settings.MinimizeToTray)
             HideToTray(settings);
     }
 
@@ -64,10 +72,14 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         ViewModel.Dispose();
+        ThemeManager.Changed -= ThemeManager_Changed;
         System.Windows.Application.Current.SessionEnding -= MainWindow_SessionEnding;
         App.Services.TrayIcon.RestoreRequested -= TrayIcon_RestoreRequested;
         App.Services.TrayIcon.ExitRequested -= TrayIcon_ExitRequested;
     }
+
+    private void ThemeManager_Changed(object? sender, AppTheme theme) =>
+        Dispatcher.Invoke(() => WindowChrome.ApplyTheme(this, theme));
 
     private void MainWindow_SessionEnding(object sender, SessionEndingCancelEventArgs e)
     {
@@ -97,10 +109,9 @@ public partial class MainWindow : Window
 
     private void RestoreFromTray()
     {
-        Show();
         if (WindowState == WindowState.Minimized)
-            WindowState = WindowState.Normal;
-
+            WindowState = _lastVisibleState;
+        Show();
         Activate();
         App.Services.TrayIcon.NotifyWindowShown(UserSettingsStore.Load());
     }
@@ -150,7 +161,7 @@ public partial class MainWindow : Window
         // Re-load before mutating so we don't clobber settings the user toggled via the
         // Settings dialog (themes, sort prefs, etc.) since this window was opened.
         var s = UserSettingsStore.Load();
-        s.WindowMaximized = WindowState == WindowState.Maximized;
+        s.WindowMaximized = _lastVisibleState == WindowState.Maximized;
 
         // RestoreBounds gives the non-maximized rectangle even when currently maximized.
         var bounds = WindowState == WindowState.Normal
@@ -171,8 +182,9 @@ public partial class MainWindow : Window
     private void SizeToWorkArea(double fraction)
     {
         var work = SystemParameters.WorkArea; // primary monitor's usable area (excludes taskbar)
-        var w = Math.Max(MinWidth, work.Width * fraction);
-        var h = Math.Max(MinHeight, work.Height * fraction);
+        // Start with room for both lists, while allowing smaller sizes when manually resized.
+        var w = Math.Max(1080, work.Width * fraction);
+        var h = Math.Max(680, work.Height * fraction);
         Width = Math.Min(w, work.Width);
         Height = Math.Min(h, work.Height);
         Left = work.Left + (work.Width - Width) / 2;
@@ -184,15 +196,44 @@ public partial class MainWindow : Window
         ViewModel.SelectedProcessNode = e.NewValue;
     }
 
-    // Double-click on a rule row opens the editor. We only fire when an actual ListViewItem was hit
-    // — clicks on the column header strip and empty space should be ignored.
+    private void FocusSearch_Executed(object sender, ExecutedRoutedEventArgs e)
+    {
+        ProcessSearchBox.Focus();
+        ProcessSearchBox.SelectAll();
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        ProcessSearchBox.Clear();
+        ProcessSearchBox.Focus();
+    }
+
+    // Assistive technologies can change IsChecked without raising a button click.
+    private void RuleSwitch_OnSourceUpdated(object sender, DataTransferEventArgs e)
+    {
+        if (e.Property == System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty
+            && sender is FrameworkElement { DataContext: RuleRowViewModel row }
+            && ViewModel.ToggleRuleCommand.CanExecute(row))
+            ViewModel.ToggleRuleCommand.Execute(row);
+    }
+
+    private void ProcessSearchBox_OnPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || ProcessSearchBox.Text.Length == 0) return;
+        ProcessSearchBox.Clear();
+        e.Handled = true;
+    }
+
     private void RulesList_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is not DependencyObject src) return;
+        if (e.ChangedButton != MouseButton.Left || e.OriginalSource is not DependencyObject src
+            || FindAncestor<ButtonBase>(src) is not null) return;
         var item = FindAncestor<WpfListBoxItem>(src);
-        if (item is null) return;
-        if (ViewModel.EditRuleCommand.CanExecute(null))
-            ViewModel.EditRuleCommand.Execute(null);
+        if (item?.DataContext is RuleRowViewModel row && ViewModel.EditRuleForRowCommand.CanExecute(row))
+        {
+            ViewModel.EditRuleForRowCommand.Execute(row);
+            e.Handled = true;
+        }
     }
 
     // Double-click on a process row opens the rule editor for that process (prefer an existing
@@ -200,7 +241,8 @@ public partial class MainWindow : Window
     // group rows when the user clicked on the expand chevron area.
     private void ProcessTree_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is not DependencyObject src) return;
+        if (e.ChangedButton != MouseButton.Left || e.OriginalSource is not DependencyObject src
+            || FindAncestor<ButtonBase>(src) is not null) return;
         var item = FindAncestor<WpfTreeViewItem>(src);
         if (item is null) return;
 
@@ -227,7 +269,7 @@ public partial class MainWindow : Window
         if (sender is WpfTreeViewItem tvi && !tvi.IsSelected)
         {
             tvi.Focus();
-            tvi.IsSelected = true;
+            tvi.SetCurrentValue(WpfTreeViewItem.IsSelectedProperty, true);
         }
     }
 
@@ -243,7 +285,7 @@ public partial class MainWindow : Window
     private static T? FindAncestor<T>(DependencyObject? d) where T : DependencyObject
     {
         while (d is not null and not T)
-            d = VisualTreeHelper.GetParent(d);
+            d = d is FrameworkContentElement content ? content.Parent : VisualTreeHelper.GetParent(d);
         return d as T;
     }
 }

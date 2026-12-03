@@ -67,7 +67,7 @@ public static class UserSettingsStore
     {
         try
         {
-            if (!File.Exists(Path)) return new UserSettings();
+            if (!File.Exists(Path)) return new UserSettings { Theme = AppTheme.Light };
             var text = File.ReadAllText(Path);
             return JsonSerializer.Deserialize<UserSettings>(text, Json) ?? new UserSettings();
         }
@@ -93,18 +93,25 @@ public static class UserSettingsStore
     {
         try
         {
-            var dir = System.IO.Path.GetDirectoryName(Path);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-
-            var tempPath = Path + ".tmp";
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(settings, Json));
-            File.Move(tempPath, Path, overwrite: true);
+            SaveOrThrow(settings);
         }
         catch (Exception ex)
         {
             Log.Warning(ex, "Failed to save user settings");
         }
+    }
+
+    public static void SaveOrThrow(UserSettings settings)
+    {
+        var dir = System.IO.Path.GetDirectoryName(Path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var tempPath = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(settings, Json));
+            File.Move(tempPath, Path, overwrite: true);
+        }
+        finally { File.Delete(tempPath); }
     }
 
     private static string? PreserveCorruptFile(string path, Exception cause)

@@ -45,10 +45,4 @@ public sealed partial class ProcessRowViewModel : ObservableObject
         if (oldCompany != info.CompanyName) OnPropertyChanged(nameof(CompanyName));
         if (oldMicrosoft != info.IsMicrosoft) OnPropertyChanged(nameof(IsMicrosoft));
     }
-
-    public void NotifyThemeChanged()
-    {
-        OnPropertyChanged(nameof(CurrentDownloadBps));
-        OnPropertyChanged(nameof(CurrentUploadBps));
-    }
 }

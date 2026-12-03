@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -20,15 +22,18 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     private readonly AppServices _services;
     private readonly DispatcherTimer _processTimer;
+    private readonly DispatcherTimer _clockTimer;
     private readonly Dispatcher _ui;
     private readonly EventHandler<AppTheme> _themeChangedHandler;
     private bool _processRefreshPending;
     private bool _initialized;
     private bool _disposed;
     private IReadOnlyList<ProcessInfo> _lastProcessSnapshot = Array.Empty<ProcessInfo>();
+    private Dictionary<int, ProcessThroughputSample> _lastProcessRates = new();
 
     public ObservableCollection<ProcessGroupViewModel> ProcessGroups { get; } = new();
     public ObservableCollection<RuleRowViewModel> Rules { get; } = new();
+    public TrafficHistory TrafficHistory { get; } = new();
 
     [ObservableProperty] private string _processFilter = string.Empty;
     [ObservableProperty] private object? _selectedProcessNode;
@@ -46,7 +51,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _visibleApplicationCount;
     [ObservableProperty] private int _visibleProcessCount;
     [ObservableProperty] private int _savedRuleCount;
-    [ObservableProperty] private int _activeRuleCount;
+    public bool IsEngineRunning => EngineStatus == EngineStatus.Running;
+    public int ActiveRuleCount => IsEngineRunning ? Rules.Count(r => r.IsActivelyLimited) : 0;
     [ObservableProperty] private string _lastRefreshMessage = "Waiting for first scan";
 
     public bool IsThemeDark
@@ -91,12 +97,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(IsThemeDark));
             OnPropertyChanged(nameof(IsThemeLight));
             OnPropertyChanged(nameof(IsThemeOled));
-            RefreshThemeBindings();
         });
         ThemeManager.Changed += _themeChangedHandler;
+        ToggleRuleCommand.CanExecuteChanged += (_, _) => ToggleSelectedRuleCommand.NotifyCanExecuteChanged();
 
         _processTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(ClampRefreshSeconds(_settings.ProcessRefreshSeconds)) };
         _processTimer.Tick += (_, _) => _ = RefreshProcessesAsync();
+        _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clockTimer.Tick += ClockTick;
+        _services.ProfileApplied += OnProfileApplied;
     }
 
     private static int ClampRefreshSeconds(int seconds) => Math.Clamp(seconds, 1, 30);
@@ -119,6 +128,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         _services.RuleManager.RulesChanged += RuleManagerOnRulesChanged;
         ShowStartupPersistenceWarnings();
         if (_disposed) return;
+        await CheckScheduleAsync();
+        if (_disposed) return;
+        _clockTimer.Start();
 
         if (IsElevated)
         {
@@ -129,7 +141,13 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             catch (Exception ex)
             {
                 Log.Error(ex, "Failed to start engine");
-                EngineStatusMessage = ex.Message;
+                EngineStatus = EngineStatus.Faulted;
+                EngineStatusMessage = ex switch
+                {
+                    DllNotFoundException => "Place WinDivert.dll and WinDivert64.sys next to BandwidthDesk.exe, then reopen the app.",
+                    BadImageFormatException => "Use the x64 WinDivert files next to BandwidthDesk.exe, then reopen the app.",
+                    _ => ex.Message,
+                };
             }
         }
         else
@@ -142,6 +160,32 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private void RuleManagerOnRulesChanged(object? sender, EventArgs e) => SyncRulesFromManager();
+
+    private async void ClockTick(object? sender, EventArgs e)
+    {
+        var now = DateTimeOffset.UtcNow;
+        bool expired = false;
+        foreach (var row in Rules)
+            if (row.Rule.IsExpired(now) != row.IsExpired) expired |= row.RefreshLifetime(now);
+        if (expired)
+        {
+            OnPropertyChanged(nameof(ActiveRuleCount));
+            OnPropertyChanged(nameof(SelectedRuleSummary));
+        }
+        await CheckScheduleAsync();
+    }
+
+    private async Task CheckScheduleAsync()
+    {
+        if (_services.Scheduler is { } scheduler)
+            await scheduler.CheckDueAsync();
+    }
+
+    private void OnProfileApplied(object? sender, UserSettings settings)
+    {
+        _settings = settings;
+        HideMicrosoftProcesses = settings.HideMicrosoftProcesses;
+    }
 
     private void ShowStartupPersistenceWarnings()
     {
@@ -174,37 +218,28 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         UserSettingsStore.Save(_settings);
     }
 
-    /// <summary>
-    /// Force bindings driven by value-converters that resolve theme brushes (RateActivityConverter,
-    /// EngineStatusToBrushConverter) to re-evaluate. They capture a Brush at convert time, so the
-    /// stale brush would survive a theme swap until the underlying value next changed.
-    /// </summary>
-    private void RefreshThemeBindings()
-    {
-        OnPropertyChanged(nameof(EngineStatus));
-        foreach (var group in ProcessGroups)
-        {
-            group.NotifyThemeChanged();
-            foreach (var child in group.Children) child.NotifyThemeChanged();
-        }
-        foreach (var rule in Rules) rule.NotifyThemeChanged();
-    }
-
     partial void OnHideMicrosoftProcessesChanged(bool value)
     {
-        _settings.HideMicrosoftProcesses = value;
-        UserSettingsStore.Save(_settings);
+        if (_settings.HideMicrosoftProcesses != value)
+        {
+            _settings.HideMicrosoftProcesses = value;
+            UserSettingsStore.Save(_settings);
+        }
         RebuildGroups(_lastProcessSnapshot);
     }
 
-    partial void OnSelectedProcessNodeChanged(object? value) =>
+    partial void OnSelectedProcessNodeChanged(object? value)
+    {
         NewRuleFromSelectedProcessCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(SelectedRuleSummary));
+    }
 
     partial void OnSelectedRuleChanged(RuleRowViewModel? value)
     {
         EditRuleCommand.NotifyCanExecuteChanged();
         DeleteRuleCommand.NotifyCanExecuteChanged();
         ToggleSelectedRuleCommand.NotifyCanExecuteChanged();
+        NotifyMoveCommands();
     }
 
     partial void OnIsRefreshingProcessesChanged(bool value) =>
@@ -347,7 +382,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (existingChildren.TryGetValue(p.ProcessId, out var row))
                     row.UpdateInfo(p);
                 else
-                    group.Children.Add(new ProcessRowViewModel(p));
+                {
+                    row = new ProcessRowViewModel(p);
+                    if (_lastProcessRates.TryGetValue(p.ProcessId, out var rate))
+                    {
+                        row.CurrentDownloadBps = rate.DownloadBytesPerSecond;
+                        row.CurrentUploadBps = rate.UploadBytesPerSecond;
+                    }
+                    group.Children.Add(row);
+                }
             }
             for (int i = group.Children.Count - 1; i >= 0; i--)
             {
@@ -364,6 +407,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (SelectedProcessNode is ProcessGroupViewModel selectedGroup && !ProcessGroups.Contains(selectedGroup)
             || SelectedProcessNode is ProcessRowViewModel selectedRow && !ProcessGroups.Any(g => g.Children.Contains(selectedRow)))
             SelectedProcessNode = null;
+        OnPropertyChanged(nameof(SelectedRuleSummary));
     }
 
     private IEnumerable<ProcessGroupViewModel> SortGroups(IEnumerable<ProcessGroupViewModel> groups)
@@ -407,7 +451,10 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// Returns the first existing rule (if any) that matches the given process node.
     /// Collection order is preserved because the engine also uses first-match-wins semantics.
     /// </summary>
-    public RuleRowViewModel? FindRuleForProcess(object? node)
+    public RuleRowViewModel? FindRuleForProcess(object? node) =>
+        FirstMatchingRule(node, effectiveOnly: true) ?? FirstMatchingRule(node, effectiveOnly: false);
+
+    private RuleRowViewModel? FirstMatchingRule(object? node, bool effectiveOnly)
     {
         string? exeName = node switch
         {
@@ -418,15 +465,17 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         int pid = node is ProcessRowViewModel pr ? pr.ProcessId : 0;
         string? executablePath = node switch
         {
-            ProcessGroupViewModel g when g.ExecutablePath != "—" => g.ExecutablePath,
-            ProcessRowViewModel r when r.ExecutablePath != "—" => r.ExecutablePath,
+            ProcessGroupViewModel g => g.CommonExecutablePath,
+            ProcessRowViewModel r => r.Info.ExecutablePath,
             _ => null,
         };
         if (exeName is null && pid == 0 && executablePath is null) return null;
+        if (effectiveOnly && node is ProcessRowViewModel { ProcessId: <= 0 or 4 }) return null;
 
         foreach (var rule in Rules)
         {
             var r = rule.Rule;
+            if (effectiveOnly && !rule.IsActivelyLimited) continue;
             if (exeName is not null
                 && r.MatchKind == RuleMatchKind.ExecutableName
                 && RuleMatchNormalizer.MatchValuesEqual(RuleMatchKind.ExecutableName, r.MatchValue, exeName))
@@ -444,7 +493,55 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         return null;
     }
 
-    [RelayCommand]
+    public string SelectedRuleSummary
+    {
+        get
+        {
+            RuleRowViewModel? winner;
+            if (SelectedProcessNode is ProcessGroupViewModel group && group.Children.Count > 0)
+            {
+                winner = FirstMatchingRule(group.Children[0], true);
+                if (group.Children.Skip(1).Any(child => FirstMatchingRule(child, true) != winner))
+                    return "Rules differ by instance. Expand the app to see which rule wins.";
+            }
+            else if (SelectedProcessNode is ProcessRowViewModel row)
+                winner = FirstMatchingRule(row, true);
+            else return "Select an app, or expand it to limit one instance.";
+            return winner is null ? "No enabled limit matches this selection."
+                : $"First match · #{winner.Priority} {winner.Name}";
+        }
+    }
+
+    private bool CanMoveRuleUp() => SelectedRule is { } row && Rules.IndexOf(row) > 0;
+    private bool CanMoveRuleDown() => SelectedRule is { Priority: > 0 } row && row.Priority < Rules.Count;
+
+    private void NotifyMoveCommands()
+    {
+        MoveRuleUpCommand.NotifyCanExecuteChanged();
+        MoveRuleDownCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveRuleUp))]
+    private Task MoveRuleUp() => MoveSelectedRuleAsync(-1);
+
+    [RelayCommand(CanExecute = nameof(CanMoveRuleDown))]
+    private Task MoveRuleDown() => MoveSelectedRuleAsync(1);
+
+    private async Task MoveSelectedRuleAsync(int offset)
+    {
+        if (SelectedRule is not { } row) return;
+        try { await _services.RuleManager.MoveAsync(row.Id, offset); }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to reorder rule");
+            ThemedDialog.Show(WpfApplication.Current.MainWindow, "Could not reorder rule", ex.Message,
+                ThemedDialogKind.Error, ThemedDialogButtons.Ok);
+        }
+    }
+
+    private bool HasMatchingRule(object? node) => FindRuleForProcess(node) is not null;
+
+    [RelayCommand(CanExecute = nameof(HasMatchingRule))]
     private async Task EditRuleForProcess(object? node)
     {
         var rule = FindRuleForProcess(node);
@@ -475,19 +572,20 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task NewRuleFromSelectedProcess()
     {
         BandwidthRule rule;
+        string? path;
         switch (SelectedProcessNode)
         {
             case ProcessRowViewModel row:
-                // Specific PID selected — default to matching by exe name (covers all instances)
-                // since that's the more useful behavior. User can change to PID in editor.
+                path = row.Info.ExecutablePath;
                 rule = new BandwidthRule
                 {
                     Name = row.Name,
-                    MatchKind = RuleMatchKind.ExecutableName,
-                    MatchValue = row.Name,
+                    MatchKind = RuleMatchKind.ProcessId,
+                    MatchValue = row.ProcessId.ToString(CultureInfo.InvariantCulture),
                 };
                 break;
             case ProcessGroupViewModel group:
+                path = group.CommonExecutablePath;
                 rule = new BandwidthRule
                 {
                     Name = group.Name,
@@ -497,7 +595,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 break;
             default: return;
         }
-        await OpenEditorAsync(rule);
+        var targets = new Dictionary<RuleMatchKind, string> { [RuleMatchKind.ExecutableName] = rule.Name };
+        if (!string.IsNullOrWhiteSpace(path)) targets[RuleMatchKind.ExecutablePath] = path;
+        await OpenEditorAsync(rule, targets);
     }
 
     [RelayCommand]
@@ -522,7 +622,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         var rule = new BandwidthRule
         {
-            Name = "New rule",
+            Name = "",
             MatchKind = RuleMatchKind.ExecutableName,
             MatchValue = "",
         };
@@ -535,20 +635,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private async Task EditRule()
     {
         if (SelectedRule is null) return;
-        var r = SelectedRule.Rule;
-        var clone = new BandwidthRule
-        {
-            Id = r.Id,
-            Name = r.Name,
-            MatchKind = r.MatchKind,
-            MatchValue = r.MatchValue,
-            DownloadBytesPerSecond = r.DownloadBytesPerSecond,
-            UploadBytesPerSecond = r.UploadBytesPerSecond,
-            Enabled = r.Enabled,
-            CreatedUtc = r.CreatedUtc,
-            UpdatedUtc = r.UpdatedUtc,
-        };
-        await OpenEditorAsync(clone);
+        await OpenEditorAsync(SelectedRule.Rule.Copy());
     }
 
     private bool CanDeleteRule() => SelectedRule is not null;
@@ -581,7 +668,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task ToggleRuleAsync(RuleRowViewModel? vm)
     {
-        if (vm is null) return;
+        if (vm is null || vm.Enabled == (vm.Rule.Enabled && !vm.IsExpired)) return;
         var requested = vm.Enabled;
         try
         {
@@ -589,7 +676,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            vm.Enabled = !requested;
+            vm.RefreshLifetime(DateTimeOffset.UtcNow);
             Log.Error(ex, "Failed to toggle rule");
             ThemedDialog.Show(WpfApplication.Current.MainWindow,
                 "Could not update rule",
@@ -599,35 +686,21 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool CanToggleSelectedRule() => SelectedRule is not null;
+    private bool CanToggleSelectedRule() => SelectedRule is not null && !ToggleRuleCommand.IsRunning;
 
     [RelayCommand(CanExecute = nameof(CanToggleSelectedRule))]
     private async Task ToggleSelectedRuleAsync()
     {
         var selected = SelectedRule;
-        if (selected is null) return;
-        var requested = !selected.Enabled;
-        selected.Enabled = requested;
-        try
-        {
-            await _services.RuleManager.ToggleAsync(selected.Id, requested);
-        }
-        catch (Exception ex)
-        {
-            selected.Enabled = !requested;
-            Log.Error(ex, "Failed to toggle selected rule");
-            ThemedDialog.Show(WpfApplication.Current.MainWindow,
-                "Could not update rule",
-                ex.Message,
-                ThemedDialogKind.Error,
-                ThemedDialogButtons.Ok);
-        }
+        if (selected is null || !ToggleRuleCommand.CanExecute(selected)) return;
+        selected.Enabled = !selected.Enabled;
+        await ToggleRuleCommand.ExecuteAsync(selected);
     }
 
-    private async Task OpenEditorAsync(BandwidthRule rule)
+    private async Task OpenEditorAsync(BandwidthRule rule, IReadOnlyDictionary<RuleMatchKind, string>? targets = null)
     {
         var existing = _services.RuleManager.Rules.ToList();
-        var dialog = new Views.RuleEditorWindow(rule, existing, _settings.DefaultRateUnit)
+        var dialog = new Views.RuleEditorWindow(rule, existing, _settings.DefaultRateUnit, targets)
         {
             Owner = WpfApplication.Current.MainWindow,
         };
@@ -635,7 +708,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             try
             {
-                await _services.RuleManager.AddOrUpdateAsync(dialog.Result!);
+                await _services.RuleManager.AddOrUpdateAsync(dialog.Result!, existing.Any(r => r.Id == rule.Id));
             }
             catch (Exception ex)
             {
@@ -677,12 +750,22 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 {
                     Rules.Insert(target, new RuleRowViewModel(rule));
                 }
+                Rules[target].Priority = target + 1;
             }
 
             SavedRuleCount = Rules.Count;
-            ActiveRuleCount = Rules.Count(r => r.IsActivelyLimited);
+            OnPropertyChanged(nameof(ActiveRuleCount));
+            EditRuleForProcessCommand.NotifyCanExecuteChanged();
             SelectedRule = selectedId is Guid id ? Rules.FirstOrDefault(r => r.Id == id) : null;
+            NotifyMoveCommands();
+            OnPropertyChanged(nameof(SelectedRuleSummary));
         });
+    }
+
+    partial void OnEngineStatusChanged(EngineStatus value)
+    {
+        OnPropertyChanged(nameof(IsEngineRunning));
+        OnPropertyChanged(nameof(ActiveRuleCount));
     }
 
     private void OnEngineStatusChanged(object? sender, EngineStatusChangedEventArgs e)
@@ -707,6 +790,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void ResetLiveActivity()
     {
+        _lastProcessRates.Clear();
+        TrafficHistory.Clear();
         TotalDownloadBps = 0;
         TotalUploadBps = 0;
         foreach (var group in ProcessGroups)
@@ -739,6 +824,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private void OnProcessThroughput(object? sender, ProcessThroughputEventArgs e)
     {
+        var sampledAt = Stopwatch.GetTimestamp();
         // Build a quick pid -> sample lookup, then walk the tree once.
         var lookup = new Dictionary<int, ProcessThroughputSample>(e.Samples.Count);
         foreach (var s in e.Samples) lookup[s.ProcessId] = s;
@@ -746,6 +832,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         DispatchEngineUpdate(() =>
         {
             if (EngineStatus != EngineStatus.Running) return;
+            _lastProcessRates = lookup;
             foreach (var group in ProcessGroups)
             {
                 foreach (var child in group.Children)
@@ -767,6 +854,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
             // Search and visibility filters must not change dashboard traffic totals.
             TotalDownloadBps = lookup.Values.Sum(s => s.DownloadBytesPerSecond);
             TotalUploadBps = lookup.Values.Sum(s => s.UploadBytesPerSecond);
+            TrafficHistory.Append(sampledAt, TotalDownloadBps, TotalUploadBps);
             if (SortKey is ProcessSortKey.Download or ProcessSortKey.Upload)
                 ApplySortInPlace();
         });
@@ -788,6 +876,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         _processTimer.Stop();
+        _clockTimer.Stop();
+        _clockTimer.Tick -= ClockTick;
+        _services.ProfileApplied -= OnProfileApplied;
         _services.Engine.StatusChanged -= OnEngineStatusChanged;
         _services.Engine.Throughput -= OnThroughput;
         _services.Engine.ProcessThroughput -= OnProcessThroughput;

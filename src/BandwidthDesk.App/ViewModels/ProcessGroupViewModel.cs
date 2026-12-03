@@ -19,7 +19,7 @@ public sealed partial class ProcessGroupViewModel : ObservableObject
     [ObservableProperty] private string _executablePath = "—";
 
     /// <summary>Small icon extracted from <see cref="ExecutablePath"/>, or null if unavailable.</summary>
-    public ImageSource? Icon => IconService.GetIconForPath(ExecutablePath);
+    public ImageSource? Icon => ExecutablePath == "—" ? null : IconService.GetIconForPath(ExecutablePath);
 
     partial void OnExecutablePathChanged(string value) => OnPropertyChanged(nameof(Icon));
 
@@ -38,20 +38,16 @@ public sealed partial class ProcessGroupViewModel : ObservableObject
     }
 
     public int InstanceCount => Children.Count;
-    public string InstanceCountLabel => Children.Count == 1 ? "1 instance" : $"{Children.Count} instances";
+    // A name can group executables from different installations.
+    public string? CommonExecutablePath =>
+        ExecutablePath != "—" && Children.Count > 0
+        && Children.All(c => string.Equals(c.Info.ExecutablePath, ExecutablePath, StringComparison.OrdinalIgnoreCase))
+            ? ExecutablePath : null;
 
     public void RecalcMemory()
     {
         TotalWorkingSetBytes = Children.Sum(c => c.WorkingSetBytes);
         OnPropertyChanged(nameof(InstanceCount));
-        OnPropertyChanged(nameof(InstanceCountLabel));
-    }
-
-    /// <summary>Re-fire property notifications so brush-returning converters re-evaluate after a theme swap.</summary>
-    public void NotifyThemeChanged()
-    {
-        OnPropertyChanged(nameof(CurrentDownloadBps));
-        OnPropertyChanged(nameof(CurrentUploadBps));
     }
 
     public void RecalcThroughput()

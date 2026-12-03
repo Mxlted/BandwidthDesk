@@ -1,261 +1,308 @@
 <Window x:Class="BandwidthDesk.App.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BandwidthDesk Settings"
-        Icon="pack://application:,,,/Resources/icon.ico"
-        Height="760" Width="900"
-        MinHeight="640" MinWidth="800"
-        WindowStartupLocation="CenterOwner"
-        UseLayoutRounding="True"
-        TextOptions.TextFormattingMode="Ideal"
-        Background="{DynamicResource Brush.Bg}"
-        Foreground="{DynamicResource Brush.Text}"
-        FontFamily="{StaticResource Font.Default}"
-        FontSize="13">
-    <Grid Margin="24,20,24,18">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-
-        <Grid Grid.Row="0" Margin="0,0,0,16">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-            <Border Style="{StaticResource IconBadge}" Width="44" Height="44" Margin="0,0,12,0">
-                <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE713;" FontSize="18"
-                           Foreground="{DynamicResource Brush.Accent}"
+        Title="BandwidthDesk Settings" Icon="pack://application:,,,/Resources/icon.ico"
+        Height="610" Width="790" MinHeight="460" MinWidth="640" WindowStartupLocation="CenterOwner"
+        UseLayoutRounding="True" Background="{DynamicResource Brush.Bg}" Foreground="{DynamicResource Brush.Text}"
+        FontFamily="{StaticResource Font.Default}" FontSize="13">
+    <Window.Resources>
+        <Style x:Key="SettingsTab" TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+            <Setter Property="Padding" Value="14,7" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Tab" Padding="{TemplateBinding Padding}" Background="Transparent" Cursor="Hand"
+                                CornerRadius="{StaticResource Corner.Sm}">
+                            <ContentPresenter x:Name="Label" ContentSource="Header" RecognizesAccessKey="True"
+                                              TextElement.FontWeight="SemiBold" TextElement.Foreground="{DynamicResource Brush.TextMuted}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="{DynamicResource Brush.SurfaceHover}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="{DynamicResource Brush.SettingsSoft}" />
+                                <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource Brush.Settings}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SegmentTray" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Brush.SurfaceAlt}" />
+            <Setter Property="CornerRadius" Value="{StaticResource Corner.Sm}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="3" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style x:Key="ProfileItem" TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Margin" Value="3,1" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Item" Background="Transparent" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Item" Property="Background" Value="{DynamicResource Brush.SurfaceHover}" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Item" Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="20,16">
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,12">
+            <Border DockPanel.Dock="Left" Style="{StaticResource IconBadge}" Background="{DynamicResource Brush.SettingsSoft}" Margin="0,0,10,0">
+                <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE713;" FontSize="18" Foreground="{DynamicResource Brush.Settings}"
                            HorizontalAlignment="Center" VerticalAlignment="Center" />
             </Border>
-            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                <TextBlock Text="Settings" Style="{StaticResource Text.Display}" />
-                <TextBlock Text="Tune the experience, manage profiles, and find diagnostics."
-                           Style="{StaticResource Text.Muted}" />
-            </StackPanel>
-        </Grid>
+            <TextBlock Text="Settings" VerticalAlignment="Center" Style="{StaticResource Text.Display}" />
+        </DockPanel>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <Grid Margin="0,0,6,0">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="14" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Row="0" Grid.Column="0">
-                    <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Appearance" Style="{StaticResource Text.Header}" />
-                            <TextBlock Text="Changes apply instantly across every window."
-                                       Style="{StaticResource Text.Subtle}" Margin="0,2,0,14" />
-
-                            <TextBlock Text="COLOR THEME" Style="{StaticResource Text.Eyebrow}" Margin="0,0,0,7" />
-                            <Border Padding="4" CornerRadius="10" Background="{DynamicResource Brush.SurfaceAlt}"
-                                    BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1"
-                                    HorizontalAlignment="Left">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton GroupName="Theme" Style="{StaticResource Button.Segment}"
-                                                 Content="Dark" IsChecked="{Binding IsThemeDark, Mode=TwoWay}" />
-                                    <RadioButton GroupName="Theme" Style="{StaticResource Button.Segment}"
-                                                 Content="Light" IsChecked="{Binding IsThemeLight, Mode=TwoWay}" />
-                                    <RadioButton GroupName="Theme" Style="{StaticResource Button.Segment}"
-                                                 Content="OLED" IsChecked="{Binding IsThemeOled, Mode=TwoWay}" />
-                                </StackPanel>
-                            </Border>
-
-                            <TextBlock Text="DEFAULT RATE UNIT" Style="{StaticResource Text.Eyebrow}" Margin="0,16,0,7" />
-                            <Border Padding="4" CornerRadius="10" Background="{DynamicResource Brush.SurfaceAlt}"
-                                    BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1"
-                                    HorizontalAlignment="Left">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton GroupName="RateUnit" Style="{StaticResource Button.Segment}"
-                                                 Content="B/s" IsChecked="{Binding IsUnitBps, Mode=TwoWay}" />
-                                    <RadioButton GroupName="RateUnit" Style="{StaticResource Button.Segment}"
-                                                 Content="KB/s" IsChecked="{Binding IsUnitKBps, Mode=TwoWay}" />
-                                    <RadioButton GroupName="RateUnit" Style="{StaticResource Button.Segment}"
-                                                 Content="MB/s" IsChecked="{Binding IsUnitMBps, Mode=TwoWay}" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource Card}" Padding="18">
-                        <StackPanel>
-                            <TextBlock Text="Process discovery" Style="{StaticResource Text.Header}" />
-                            <TextBlock Text="Control what appears and how often it refreshes."
-                                       Style="{StaticResource Text.Subtle}" Margin="0,2,0,14" />
-
-                            <CheckBox Content="Hide Microsoft and system processes"
-                                      IsChecked="{Binding HideMicrosoftProcesses, Mode=TwoWay}"
-                                      ToolTip="Filter Microsoft-signed apps and processes under the Windows folder" />
-
-                            <TextBlock Text="REFRESH INTERVAL" Style="{StaticResource Text.Eyebrow}" Margin="0,16,0,7" />
-                            <Border Padding="4" CornerRadius="10" Background="{DynamicResource Brush.SurfaceAlt}"
-                                    BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1"
-                                    HorizontalAlignment="Left">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton GroupName="Refresh" Style="{StaticResource Button.Segment}"
-                                                 Content="Fast · 1s" IsChecked="{Binding IsRefreshFast, Mode=TwoWay}" />
-                                    <RadioButton GroupName="Refresh" Style="{StaticResource Button.Segment}"
-                                                 Content="Normal · 3s" IsChecked="{Binding IsRefreshNormal, Mode=TwoWay}" />
-                                    <RadioButton GroupName="Refresh" Style="{StaticResource Button.Segment}"
-                                                 Content="Slow · 10s" IsChecked="{Binding IsRefreshSlow, Mode=TwoWay}" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <StackPanel Grid.Row="0" Grid.Column="2">
-                    <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Window behavior" Style="{StaticResource Text.Header}" />
-                            <TextBlock Text="Keep BandwidthDesk available without desktop clutter."
-                                       Style="{StaticResource Text.Subtle}" Margin="0,2,0,14" />
-
-                            <CheckBox Content="Minimize to notification area"
-                                      IsChecked="{Binding MinimizeToTray, Mode=TwoWay}" />
-                            <CheckBox Margin="0,12,0,0" Content="Close button sends app to notification area"
-                                      IsChecked="{Binding CloseToTray, Mode=TwoWay}" />
-                            <CheckBox Margin="0,12,0,0" Content="Show a tray hint the first time"
-                                      IsChecked="{Binding ShowTrayNotifications, Mode=TwoWay}" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource Card}" Padding="18">
-                        <StackPanel>
-                            <TextBlock Text="Data and diagnostics" Style="{StaticResource Text.Header}" />
-                            <TextBlock Text="Everything stays local on this PC."
-                                       Style="{StaticResource Text.Subtle}" Margin="0,2,0,14" />
-
-                            <Button HorizontalContentAlignment="Left" Command="{Binding OpenDataFolderCommand}" Margin="0,0,0,8">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE838;" Margin="0,0,9,0" />
-                                    <TextBlock Text="Open data folder" />
-                                </StackPanel>
-                            </Button>
-                            <Button HorizontalContentAlignment="Left" Command="{Binding OpenLogsFolderCommand}" Margin="0,0,0,8">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE9D2;" Margin="0,0,9,0" />
-                                    <TextBlock Text="Open logs folder" />
-                                </StackPanel>
-                            </Button>
-                            <Button HorizontalContentAlignment="Left" Command="{Binding OpenProfilesFolderCommand}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE8B7;" Margin="0,0,9,0" />
-                                    <TextBlock Text="Open profiles folder" />
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3"
-                        Style="{StaticResource Card}" Padding="18" Margin="0,14,0,0">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="180" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-
-                        <Grid Grid.Row="0" Margin="0,0,0,12">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="Profiles" Style="{StaticResource Text.Header}" />
-                                <TextBlock Text="Save the current rules and key preferences for work, gaming, or streaming."
-                                           Style="{StaticResource Text.Subtle}" />
-                            </StackPanel>
-                            <Button Grid.Column="1" Content="Import…" Command="{Binding ImportProfileCommand}" />
-                        </Grid>
-
-                        <Grid Grid.Row="1" Margin="0,0,0,12">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <TextBox Grid.Column="0" Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}"
-                                     ToolTip="Name this snapshot" />
-                            <Button Grid.Column="2" Style="{StaticResource Button.Accent}"
-                                    Content="Save current as profile" Command="{Binding SaveCurrentAsProfileCommand}" />
-                        </Grid>
-
-                        <Border Grid.Row="2" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1"
-                                CornerRadius="{StaticResource Corner.Md}" Background="{DynamicResource Brush.SurfaceAlt}">
-                            <ListBox ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
-                                     Background="Transparent" BorderThickness="0"
-                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="2">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                            <Border Grid.Column="0" Style="{StaticResource Pill}" Padding="8,2"
-                                                    Background="{DynamicResource Brush.AccentSoft}" BorderBrush="Transparent">
-                                                <TextBlock Text="PROFILE" FontSize="9" FontWeight="Bold"
-                                                           Foreground="{DynamicResource Brush.Accent}" />
-                                            </Border>
-                                            <TextBlock Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
-                                                       FontWeight="SemiBold" Text="{Binding}" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                                <ListBox.ItemContainerStyle>
-                                    <Style TargetType="ListBoxItem">
-                                        <Setter Property="Padding" Value="10,8" />
-                                        <Setter Property="Margin" Value="4,2" />
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                        <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
-                                        <Setter Property="Background" Value="Transparent" />
-                                        <Setter Property="Template">
-                                            <Setter.Value>
-                                                <ControlTemplate TargetType="ListBoxItem">
-                                                    <Border x:Name="Item" Background="{TemplateBinding Background}"
-                                                            CornerRadius="{StaticResource Corner.Sm}" Padding="{TemplateBinding Padding}">
-                                                        <ContentPresenter />
-                                                    </Border>
-                                                    <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="Item" Property="Background" Value="{DynamicResource Brush.SurfaceHover}" />
-                                                        </Trigger>
-                                                        <Trigger Property="IsSelected" Value="True">
-                                                            <Setter TargetName="Item" Property="Background" Value="{DynamicResource Brush.Selection}" />
-                                                        </Trigger>
-                                                    </ControlTemplate.Triggers>
-                                                </ControlTemplate>
-                                            </Setter.Value>
-                                        </Setter>
-                                    </Style>
-                                </ListBox.ItemContainerStyle>
-                            </ListBox>
+        <TabControl Grid.Row="1" Foreground="{DynamicResource Brush.Text}"
+                    ItemContainerStyle="{StaticResource SettingsTab}" AutomationProperties.Name="Settings sections">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <DockPanel>
+                        <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,0,0,1" Padding="0,0,0,7" Margin="0,0,0,12">
+                            <TabPanel IsItemsHost="True" KeyboardNavigation.TabIndex="1" />
                         </Border>
-
-                        <Grid Grid.Row="3" Margin="0,12,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock VerticalAlignment="Center" Style="{StaticResource Text.Subtle}"
-                                       Text="Applying a profile replaces the current rule set after confirmation." />
-                            <Button Grid.Column="1" Margin="0,0,7,0" Content="Export…" Command="{Binding ExportProfileCommand}" />
-                            <Button Grid.Column="2" Margin="0,0,7,0" Style="{StaticResource Button.Danger}"
-                                    Content="Delete" Command="{Binding DeleteProfileCommand}" />
-                            <Button Grid.Column="3" Style="{StaticResource Button.Accent}"
-                                    Content="Apply profile" Command="{Binding ApplyProfileCommand}" />
-                        </Grid>
+                        <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" />
+                    </DockPanel>
+                </ControlTemplate>
+            </TabControl.Template>
+            <TabItem Header="Preferences">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <Border Style="{StaticResource Card}" Padding="15">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons" Text="&#xE790;" FontSize="17"
+                                                   Foreground="{DynamicResource Brush.Settings}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBlock Text="Appearance" Style="{StaticResource Text.Header}" />
+                                    </DockPanel>
+                                    <TextBlock Text="COLOR THEME" Style="{StaticResource Text.Eyebrow}" Margin="0,12,0,5" />
+                                    <Border Style="{StaticResource SegmentTray}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton GroupName="Theme" Style="{StaticResource Button.Segment}" Content="Light" IsChecked="{Binding IsThemeLight, Mode=TwoWay}" />
+                                            <RadioButton GroupName="Theme" Style="{StaticResource Button.Segment}" Content="Dark" IsChecked="{Binding IsThemeDark, Mode=TwoWay}" />
+                                            <RadioButton GroupName="Theme" Style="{StaticResource Button.Segment}" Content="OLED" IsChecked="{Binding IsThemeOled, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock Text="DEFAULT RATE UNIT" Style="{StaticResource Text.Eyebrow}" Margin="0,12,0,5" />
+                                    <Border Style="{StaticResource SegmentTray}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton GroupName="RateUnit" Style="{StaticResource Button.Segment}" Content="B/s" IsChecked="{Binding IsUnitBps, Mode=TwoWay}" />
+                                            <RadioButton GroupName="RateUnit" Style="{StaticResource Button.Segment}" Content="KB/s" IsChecked="{Binding IsUnitKBps, Mode=TwoWay}" />
+                                            <RadioButton GroupName="RateUnit" Style="{StaticResource Button.Segment}" Content="MB/s" IsChecked="{Binding IsUnitMBps, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Padding="15" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons" Text="&#xECAA;" FontSize="17"
+                                                   Foreground="{DynamicResource Brush.Apps}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBlock Text="Running applications" Style="{StaticResource Text.Header}" />
+                                    </DockPanel>
+                                    <CheckBox Content="Hide Microsoft processes" IsChecked="{Binding HideMicrosoftProcesses, Mode=TwoWay}" Margin="0,5,0,0" />
+                                    <TextBlock Text="REFRESH INTERVAL" Style="{StaticResource Text.Eyebrow}" Margin="0,12,0,5" />
+                                    <Border Style="{StaticResource SegmentTray}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton GroupName="Refresh" Style="{StaticResource Button.Segment}" Content="1 sec" IsChecked="{Binding IsRefreshFast, Mode=TwoWay}" />
+                                            <RadioButton GroupName="Refresh" Style="{StaticResource Button.Segment}" Content="3 sec" IsChecked="{Binding IsRefreshNormal, Mode=TwoWay}" />
+                                            <RadioButton GroupName="Refresh" Style="{StaticResource Button.Segment}" Content="10 sec" IsChecked="{Binding IsRefreshSlow, Mode=TwoWay}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <Border Style="{StaticResource Card}" Padding="15">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons" Text="&#xE7F4;" FontSize="17"
+                                                   Foreground="{DynamicResource Brush.Settings}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBlock Text="Notification area" Style="{StaticResource Text.Header}" />
+                                    </DockPanel>
+                                    <CheckBox Background="{DynamicResource Brush.Settings}" Content="Minimize to tray" Margin="0,6,0,0" IsChecked="{Binding MinimizeToTray, Mode=TwoWay}" />
+                                    <CheckBox Background="{DynamicResource Brush.Settings}" Content="Close to tray" Margin="0,11,0,0" IsChecked="{Binding CloseToTray, Mode=TwoWay}" />
+                                    <CheckBox Background="{DynamicResource Brush.Settings}" Content="Show a hint the first time" Margin="0,11,0,0" IsChecked="{Binding ShowTrayNotifications, Mode=TwoWay}" />
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource Card}" Padding="15" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons" Text="&#xE838;" FontSize="17"
+                                                   Foreground="{DynamicResource Brush.Apps}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                        <TextBlock Text="Local files" Style="{StaticResource Text.Header}" />
+                                    </DockPanel>
+                                    <Button Margin="0,5,0,0" Padding="10,6" HorizontalContentAlignment="Stretch" Command="{Binding OpenDataFolderCommand}">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" FontFamily="Segoe Fluent Icons" Text="&#xE8A7;" Foreground="{DynamicResource Brush.Apps}" />
+                                            <TextBlock Text="Open data folder" />
+                                        </DockPanel>
+                                    </Button>
+                                    <Button Margin="0,5,0,0" Padding="10,6" HorizontalContentAlignment="Stretch" Command="{Binding OpenLogsFolderCommand}">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" FontFamily="Segoe Fluent Icons" Text="&#xE8A7;" Foreground="{DynamicResource Brush.Apps}" />
+                                            <TextBlock Text="Open logs folder" />
+                                        </DockPanel>
+                                    </Button>
+                                    <Button Margin="0,5,0,0" Padding="10,6" HorizontalContentAlignment="Stretch" Command="{Binding OpenProfilesFolderCommand}">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Right" FontFamily="Segoe Fluent Icons" Text="&#xE8A7;" Foreground="{DynamicResource Brush.Apps}" />
+                                            <TextBlock Text="Open profiles folder" />
+                                        </DockPanel>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="Profiles">
+                <Border Style="{StaticResource Card}" Padding="16">
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Import…" Command="{Binding ImportProfileCommand}" VerticalAlignment="Top" />
+                            <StackPanel Margin="0,0,12,0">
+                                <TextBlock Text="Rule profiles" Style="{StaticResource Text.Header}" />
+                                <TextBlock Text="Save your rules, theme, and Microsoft filter together." Style="{StaticResource Text.Subtle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </DockPanel>
+                        <StackPanel Grid.Row="1" Margin="0,12,0,10">
+                            <TextBlock Text="PROFILE NAME" Style="{StaticResource Text.Eyebrow}" Margin="0,0,0,5" />
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Margin="8,0,0,0" Content="Save current rules" Style="{StaticResource Button.Accent}" Command="{Binding SaveCurrentAsProfileCommand}" />
+                                <TextBox Text="{Binding NewProfileName, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="Profile name">
+                                    <TextBox.InputBindings><KeyBinding Key="Return" Command="{Binding SaveCurrentAsProfileCommand}" /></TextBox.InputBindings>
+                                </TextBox>
+                            </DockPanel>
+                        </StackPanel>
+                        <Border Grid.Row="2" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1" CornerRadius="{StaticResource Corner.Md}"
+                                Background="{DynamicResource Brush.SurfaceAlt}">
+                            <Grid>
+                                <ListBox x:Name="ProfileList" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                                         ItemContainerStyle="{StaticResource ProfileItem}" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Saved profiles"
+                                         Background="Transparent" BorderThickness="0">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" FontFamily="Segoe Fluent Icons" Text="&#xE8B7;" Margin="0,0,8,0" Foreground="{DynamicResource Brush.Accent}" />
+                                                <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock Text="No saved profiles" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Subtle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasItems, ElementName=ProfileList}" Value="False"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </Border>
+                        <DockPanel Grid.Row="3" Margin="0,10,0,0">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="Export…" Command="{Binding ExportProfileCommand}" />
+                                <Button Content="Delete" Margin="6,0" Style="{StaticResource Button.Danger}" Command="{Binding DeleteProfileCommand}" />
+                                <Button Content="Apply profile" Style="{StaticResource Button.Accent}" Command="{Binding ApplyProfileCommand}" />
+                            </StackPanel>
+                            <TextBlock Text="Applying replaces your current rules." Style="{StaticResource Text.Subtle}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        </DockPanel>
                     </Grid>
                 </Border>
-            </Grid>
-        </ScrollViewer>
-
-        <Grid Grid.Row="2" Margin="2,14,2,0">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-            <TextBlock VerticalAlignment="Center" TextWrapping="Wrap"
-                       Style="{StaticResource Text.Muted}" Text="{Binding StatusMessage}" />
-            <Button Grid.Column="1" Content="Done" MinWidth="96" Click="Close_Click" IsDefault="True" IsCancel="True"
-                    AutomationProperties.Name="Done" />
-        </Grid>
+            </TabItem>
+            <TabItem Header="Schedules">
+                <Border Style="{StaticResource Card}" Padding="16">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" Content="New schedule…" VerticalAlignment="Top" Margin="10,0,0,0"
+                                    Style="{StaticResource Button.Settings}" Command="{Binding AddScheduleCommand}" />
+                            <StackPanel>
+                                <TextBlock Text="Profile schedules" Style="{StaticResource Text.Header}" />
+                                <TextBlock Style="{StaticResource Text.Subtle}" TextWrapping="Wrap"
+                                           Text="Switch profiles at a local time. After sleep or a restart, the latest missed switch applies." />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Grid.Row="1" BorderBrush="{DynamicResource Brush.Border}" BorderThickness="1" CornerRadius="{StaticResource Corner.Md}"
+                                Background="{DynamicResource Brush.SurfaceAlt}">
+                            <Grid>
+                                <ListBox x:Name="ScheduleList" ItemsSource="{Binding Scheduler.Entries}" SelectedItem="{Binding SelectedSchedule, Mode=TwoWay}"
+                                         Background="Transparent" BorderThickness="0" ItemContainerStyle="{StaticResource ProfileItem}"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Profile schedules">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="2,3">
+                                                <Border DockPanel.Dock="Left" Padding="8,4" Margin="0,0,12,0" VerticalAlignment="Center"
+                                                        Background="{DynamicResource Brush.SettingsSoft}" CornerRadius="5">
+                                                    <TextBlock Text="{Binding TimeLabel}" FontFamily="{StaticResource Font.Mono}"
+                                                               Foreground="{DynamicResource Brush.Settings}" FontWeight="SemiBold" />
+                                                </Border>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding ProfileKey}" ToolTip="{Binding ProfileKey}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding DaysLabel}" Style="{StaticResource Text.Subtle}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" Margin="12" IsHitTestVisible="False">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Text.Subtle}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Setter Property="Text" Value="Choose New schedule to set your first switch." />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasItems, ElementName=ScheduleList}" Value="False"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                                <DataTrigger Binding="{Binding Profiles.Count}" Value="0"><Setter Property="Text" Value="Save a profile in the Profiles tab to schedule it." /></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Grid>
+                        </Border>
+                        <DockPanel Grid.Row="2" Margin="0,10,0,0">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="Edit" Command="{Binding EditScheduleCommand}" Margin="0,0,6,0" />
+                                <Button Content="Remove" Style="{StaticResource Button.Danger}" Command="{Binding RemoveScheduleCommand}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding Scheduler.Status}" Style="{StaticResource Text.Subtle}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       AutomationProperties.LiveSetting="Polite" Margin="0,0,10,0" />
+                        </DockPanel>
+                    </Grid>
+                </Border>
+            </TabItem>
+        </TabControl>
+        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+            <Button DockPanel.Dock="Right" Content="Done" MinWidth="84" Click="Close_Click" IsCancel="True" AutomationProperties.Name="Done" />
+            <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" Style="{StaticResource Text.Muted}" VerticalAlignment="Center" Margin="0,0,12,0"
+                       MaxHeight="54" TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusMessage}"
+                       AutomationProperties.LiveSetting="Polite" />
+        </DockPanel>
     </Grid>
 </Window>

@@ -42,12 +42,14 @@ public partial class ThemedDialog : Window
             ThemedDialogKind.Error => "×",
             _ => "i",
         };
-        d.IconText.Foreground = kind switch
+        var color = kind switch
         {
-            ThemedDialogKind.Warning => (System.Windows.Media.Brush)d.FindResource("Brush.Warning"),
-            ThemedDialogKind.Error => (System.Windows.Media.Brush)d.FindResource("Brush.Danger"),
-            _ => (System.Windows.Media.Brush)d.FindResource("Brush.Accent"),
+            ThemedDialogKind.Warning => "Warning",
+            ThemedDialogKind.Error => "Danger",
+            _ => "Accent",
         };
+        d.IconText.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "Brush." + color);
+        d.IconBadge.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "Brush." + color + "Soft");
 
         switch (buttons)
         {
@@ -60,6 +62,9 @@ public partial class ThemedDialog : Window
                 break;
             case ThemedDialogButtons.YesNo:
                 d.PrimaryButton.Content = "Yes";
+                d.PrimaryButton.IsDefault = false;
+                d.NoButton.IsCancel = true;
+                d.NoButton.IsDefault = true;
                 d.NoButton.Visibility = Visibility.Visible;
                 break;
         }

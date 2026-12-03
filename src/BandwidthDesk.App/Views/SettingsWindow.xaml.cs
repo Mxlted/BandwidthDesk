@@ -15,13 +15,17 @@ public partial class SettingsWindow : Window
         DataContext = new SettingsViewModel(
             services,
             UserSettingsStore.Load,
-            UserSettingsStore.Save);
+            UserSettingsStore.SaveOrThrow);
 
         WindowChrome.ApplyTheme(this, ThemeManager.Current);
         EventHandler<AppTheme> onThemeChanged = (_, t) =>
             Dispatcher.Invoke(() => WindowChrome.ApplyTheme(this, t));
         ThemeManager.Changed += onThemeChanged;
-        Closed += (_, _) => ThemeManager.Changed -= onThemeChanged;
+        Closed += (_, _) =>
+        {
+            ThemeManager.Changed -= onThemeChanged;
+            ((SettingsViewModel)DataContext).Dispose();
+        };
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();

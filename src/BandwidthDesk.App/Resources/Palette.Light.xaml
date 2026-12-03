@@ -1,33 +1,46 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <SolidColorBrush x:Key="Brush.Bg" Color="#F8F7F1" />
+    <SolidColorBrush x:Key="Brush.Surface" Color="#FFFEFA" />
+    <SolidColorBrush x:Key="Brush.SurfaceAlt" Color="#F4F3ED" />
+    <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#ECEBE4" />
+    <SolidColorBrush x:Key="Brush.SurfaceActive" Color="#E2E1D9" />
+    <SolidColorBrush x:Key="Brush.Border" Color="#D6D5CC" />
+    <SolidColorBrush x:Key="Brush.BorderStrong" Color="#8C8A7E" />
+    <SolidColorBrush x:Key="Brush.Divider" Color="#E4E3DA" />
 
-    <SolidColorBrush x:Key="Brush.Bg"           Color="#FFF1F2EC" />
-    <SolidColorBrush x:Key="Brush.Surface"      Color="#FFFFFFFB" />
-    <SolidColorBrush x:Key="Brush.SurfaceAlt"   Color="#FFF6F7F1" />
-    <SolidColorBrush x:Key="Brush.SurfaceHover" Color="#FFE8ECE2" />
-    <SolidColorBrush x:Key="Brush.SurfaceActive" Color="#FFDEE6D8" />
-    <SolidColorBrush x:Key="Brush.Border"       Color="#FFD0D7C9" />
-    <SolidColorBrush x:Key="Brush.BorderStrong" Color="#FF7A8873" />
-    <SolidColorBrush x:Key="Brush.Divider"      Color="#14000000" />
+    <SolidColorBrush x:Key="Brush.Text" Color="#302A26" />
+    <SolidColorBrush x:Key="Brush.TextMuted" Color="#594F44" />
+    <SolidColorBrush x:Key="Brush.TextSubtle" Color="#675C50" />
+    <SolidColorBrush x:Key="Brush.TextOnAccent" Color="#FFF9F2" />
 
-    <SolidColorBrush x:Key="Brush.Text"         Color="#FF222720" />
-    <SolidColorBrush x:Key="Brush.TextMuted"    Color="#FF515D4C" />
-    <SolidColorBrush x:Key="Brush.TextSubtle"   Color="#FF5C6856" />
-    <SolidColorBrush x:Key="Brush.TextOnAccent" Color="#FFFAFCF6" />
+    <SolidColorBrush x:Key="Brush.Accent" Color="#70416A" />
+    <SolidColorBrush x:Key="Brush.AccentHover" Color="#60365B" />
+    <SolidColorBrush x:Key="Brush.AccentPress" Color="#512B4D" />
+    <SolidColorBrush x:Key="Brush.AccentSoft" Color="#EFDEEA" />
 
-    <SolidColorBrush x:Key="Brush.Accent"       Color="#FF28663D" />
-    <SolidColorBrush x:Key="Brush.AccentHover"  Color="#FF205632" />
-    <SolidColorBrush x:Key="Brush.AccentPress"  Color="#FF19482A" />
-    <SolidColorBrush x:Key="Brush.AccentSoft"   Color="#1528663D" />
+    <SolidColorBrush x:Key="Brush.Download" Color="#16685E" />
+    <SolidColorBrush x:Key="Brush.DownloadSoft" Color="#DDEDE2" />
+    <SolidColorBrush x:Key="Brush.Upload" Color="#9B421F" />
+    <SolidColorBrush x:Key="Brush.UploadSoft" Color="#F8E5D5" />
 
-    <SolidColorBrush x:Key="Brush.Success"      Color="#FF256F4C" />
-    <SolidColorBrush x:Key="Brush.Warning"      Color="#FF8A580E" />
-    <SolidColorBrush x:Key="Brush.Danger"       Color="#FFB03932" />
-    <SolidColorBrush x:Key="Brush.DangerSoft"   Color="#16B03932" />
+    <SolidColorBrush x:Key="Brush.Apps" Color="#345B7B" />
+    <SolidColorBrush x:Key="Brush.AppsSoft" Color="#DEE8ED" />
+    <SolidColorBrush x:Key="Brush.Settings" Color="#765415" />
+    <SolidColorBrush x:Key="Brush.SettingsSoft" Color="#F4E4B9" />
 
-    <SolidColorBrush x:Key="Brush.Selection"    Color="#2028663D" />
+    <SolidColorBrush x:Key="Brush.Success" Color="#386344" />
+    <SolidColorBrush x:Key="Brush.SuccessSoft" Color="#E2EAD9" />
+    <SolidColorBrush x:Key="Brush.Warning" Color="#80530F" />
+    <SolidColorBrush x:Key="Brush.WarningSoft" Color="#F8E8C4" />
+    <SolidColorBrush x:Key="Brush.Danger" Color="#9B3C38" />
+    <SolidColorBrush x:Key="Brush.DangerSoft" Color="#F5DFD7" />
+    <SolidColorBrush x:Key="Brush.Selection" Color="#DCE6EB" />
 
-    <Color x:Key="Color.Shadow">#33000000</Color>
-    <SolidColorBrush x:Key="Brush.TextOnDanger" Color="#FFFFFFFF" />
-    <SolidColorBrush x:Key="Brush.Upload" Color="#FF4E5847" />
+    <SolidColorBrush x:Key="Brush.Meter" Color="#282924" />
+    <SolidColorBrush x:Key="Brush.MeterGrid" Color="#50534A" />
+    <SolidColorBrush x:Key="Brush.MeterText" Color="#FFF3DC" />
+    <SolidColorBrush x:Key="Brush.MeterMuted" Color="#C7C8B7" />
+    <SolidColorBrush x:Key="Brush.MeterDownload" Color="#8ED5BE" />
+    <SolidColorBrush x:Key="Brush.MeterUpload" Color="#FFAD7D" />
 </ResourceDictionary>
