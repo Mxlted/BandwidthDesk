@@ -24,7 +24,7 @@ A Windows app that caps how fast individual programs can upload and download. Th
 * Schedule saved profiles to switch at a local time on the days you choose.
 * Choose ivory Light, charcoal Dark, or true-black OLED. Across all three, teal marks downloads, burnt orange marks uploads, denim identifies app controls, plum identifies rules, and ochre identifies settings. The app icon carries the upload and download arrows. New installations open in Light. Existing installations use their saved theme.
 * Adjustable refresh rate so the process list can poll faster on a fast PC or slower if you want to save CPU.
-* Press **Ctrl+F** to search running apps, **Esc** to clear the search field, **F5** to refresh the list, or **Ctrl+N** to create a rule.
+* Press **Ctrl+F** to search running apps, **Esc** to clear the search field, **F5** to refresh the list, or **Ctrl+N** to create a rule. With a rule selected, **Enter** edits it and **Delete** removes it after confirmation.
 
 ---
 
@@ -107,6 +107,10 @@ Or just `build.bat run`.
 
 If you start it without elevation, the UI still works for editing rules but a banner tells you the limits aren't actually being applied. Relaunch as admin when you're ready.
 
+If capture can't start, for example because a driver file is missing, a banner says why. Fix the cause and choose **Try again**.
+
+Only one copy runs at a time. Starting BandwidthDesk again brings up the window that is already running, including from the tray.
+
 ### Limiting a program
 
 1. Find the program in the **Running applications** panel. Use search, or untick "Hide Microsoft" if you're looking for something system-level. Expand a group to pick a specific instance.
@@ -139,7 +143,7 @@ Duplicate imports receive unique names, including profiles with long names. Conc
 
 ### Regression checks
 
-Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` for the regression suite. It checks priority, timer expiry and renewal, queued deadlines, weekly scheduling, missed switches, daylight-saving transitions, profile compatibility, rule storage, rate entry, and dashboard updates using temporary data folders. It also runs the engine on an in-memory stand-in for the driver to check packet order, backlogs, new connections, rule changes, and recovery from a failed capture.
+Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` for the regression suite. It checks priority, timer expiry and renewal, queued deadlines, weekly scheduling, missed switches, daylight-saving transitions, profile compatibility, rule and settings storage, rate entry, and dashboard updates using temporary data folders. It also runs the engine on an in-memory stand-in for the driver to check packet order, backlogs, new connections, rule changes, and recovery from a failed capture.
 
 For the live driver check, build Release and run `tests\BandwidthDesk.RegressionTests\bin\Release\net9.0-windows10.0.22000.0\BandwidthDesk.RegressionTests.exe --live-loopback` from an administrator terminal. It times 96 KiB loopback transfers through overlapping rules, expiry, and a scheduled switch, then stops capture. The default suite runs without starting the driver.
 
@@ -163,7 +167,7 @@ There are a few ways to do per-program bandwidth limiting on Windows. WinDivert 
 
 The trade-off: WinDivert installs a kernel driver (requires admin), and adds a small amount of overhead per packet. Fine for normal use, not what you want if you're trying to saturate a 10 Gbps link.
 
-If the capture worker faults unexpectedly, BandwidthDesk closes its WinDivert handle and stops shaping so normal connectivity is restored instead of leaving a stalled capture session behind.
+If the capture worker faults unexpectedly, BandwidthDesk closes its WinDivert handle and stops shaping so normal connectivity is restored instead of leaving a stalled capture session behind. **Try again** in the banner restarts it.
 
 ---
 
@@ -175,9 +179,9 @@ If the capture worker faults unexpectedly, BandwidthDesk closes its WinDivert ha
 | `%LOCALAPPDATA%\BandwidthDesk\settings.json` | Preferences (theme, sort order, refresh rate, etc.) |
 | `%LOCALAPPDATA%\BandwidthDesk\profiles\<name>.json` | Saved profiles |
 | `%LOCALAPPDATA%\BandwidthDesk\schedules.json` | Weekly profile switches and the last applied occurrence |
-| `%LOCALAPPDATA%\BandwidthDesk\logs\bandwidthdesk-YYYY-MM-DD.log` | Daily rolling log files (kept for 7 days) |
+| `%LOCALAPPDATA%\BandwidthDesk\logs\bandwidthdesk-YYYYMMDD.log` | Daily rolling log files (kept for 7 days) |
 
-If `rules.json` contains invalid JSON, targets, or limits, BandwidthDesk preserves it as `rules.corrupt-<timestamp>.json`, starts with an empty rule set, and shows a warning. Duplicate rule IDs are repaired on load. File-access errors leave the original rules file in place and block saving until the problem is resolved and the app is restarted. Cancelled operations leave existing rules untouched. Unreadable settings are preserved as `settings.corrupt-<timestamp>.json` with a warning and safe defaults.
+If `rules.json` contains invalid JSON, targets, or limits, BandwidthDesk preserves it as `rules.corrupt-<timestamp>.json`, starts with an empty rule set, and shows a warning. Duplicate rule IDs are repaired on load. File-access errors leave the original rules file in place and block saving until the problem is resolved and the app is restarted. Cancelled operations leave existing rules untouched. A corrupt `settings.json` is preserved as `settings.corrupt-<timestamp>.json`, with a warning and default settings. If another program only has the file locked, BandwidthDesk uses the settings it last read, or the defaults at startup, and doesn't save changes until it can read the file again.
 
 If something's misbehaving, the log file is the first place to check. Every rule change and every error from the driver gets recorded there.
 

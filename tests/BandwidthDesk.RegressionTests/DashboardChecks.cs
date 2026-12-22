@@ -4,6 +4,7 @@ using System.Windows.Threading;
 using BandwidthDesk.App.Services;
 using BandwidthDesk.App.ViewModels;
 using BandwidthDesk.Core.Models;
+using BandwidthDesk.Core.Processes;
 using BandwidthDesk.Core.Throttling;
 
 namespace BandwidthDesk.RegressionTests;
@@ -26,6 +27,7 @@ internal static class DashboardChecks
         if (!thread.Join(TimeSpan.FromSeconds(15))) throw new TimeoutException("Dashboard checks timed out");
         if (error is not null) throw new InvalidOperationException("Dashboard checks failed", error);
         Console.WriteLine("PASS dashboard totals, traffic history, enforcement status, live sorting, cached search, and disposed callbacks");
+        Console.WriteLine("PASS engine retry, paused scans, and accessible names");
     }
 
     private static void CheckDashboard()
@@ -107,7 +109,10 @@ internal static class DashboardChecks
         Check(vm.ActiveRuleCount == 0 && vm.TrafficHistory.PeakBytesPerSecond == 0
             && vm.TrafficHistory.Download.Count == 0 && vm.TrafficHistory.Upload.Count == 0,
             "Engine failure must clear both traces and the active rule count");
-        engine.SetStatus(EngineStatus.Running);
+
+        CheckEngineRetry(vm, engine);
+        CheckPausedScans(vm, services);
+        CheckAccessibleNames();
         engine.Emit(new ProcessThroughputSample(101, 600, 60));
 
         // Queue a worker callback before disposal, then drain the WPF dispatcher.
@@ -115,6 +120,53 @@ internal static class DashboardChecks
         vm.Dispose();
         Application.Current.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
         Check(vm.TotalDownloadBps == 600, "Already-queued callbacks must be ignored after disposal");
+    }
+
+    private static void CheckEngineRetry(MainViewModel vm, FakeEngine engine)
+    {
+        Check(vm.StartEngineCommand.CanExecute(null), "A failed engine must offer another try");
+        engine.OnStart = () => throw new DllNotFoundException();
+        vm.StartEngineCommand.Execute(null);
+        Check(vm.EngineStatus == EngineStatus.Faulted && vm.EngineStatusMessage.Contains("WinDivert.dll"),
+            "A failed retry must say what is missing");
+        engine.OnStart = () => engine.SetStatus(EngineStatus.Running);
+        vm.StartEngineCommand.Execute(null);
+        Check(vm.IsEngineRunning && !vm.StartEngineCommand.CanExecute(null), "A running engine must not offer a retry");
+    }
+
+    private static void CheckPausedScans(MainViewModel vm, AppServices services)
+    {
+        typeof(AppServices).GetProperty(nameof(AppServices.ProcessService))!.SetValue(services, new ProcessService());
+        typeof(MainViewModel).GetField("_initialized", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, true);
+        var timer = (DispatcherTimer)typeof(MainViewModel)
+            .GetField("_processTimer", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        timer.Start();
+        vm.SetViewVisible(false);
+        Check(!timer.IsEnabled, "A hidden window must not scan processes");
+        var lastRefresh = vm.LastRefreshMessage;
+        vm.SetViewVisible(true);
+        Check(timer.IsEnabled && vm.IsRefreshingProcesses && vm.RefreshProcessesCommand.CanExecute(null),
+            "A window that is shown again must scan at once and keep Refresh available");
+        EngineChecks.WaitFor(() =>
+        {
+            Application.Current.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+            return !vm.IsRefreshingProcesses;
+        }, "The scan must finish");
+        Check(vm.LastRefreshMessage != lastRefresh, "The scan must report when it ran");
+        timer.Stop();
+    }
+
+    private static void CheckAccessibleNames()
+    {
+        var group = new ProcessGroupViewModel("chrome");
+        group.Children.Add(new(new ProcessInfo(301, "chrome", null, null, null, 0, false)));
+        Check(group.ToString() == "chrome, 1 process" && group.Children[0].ToString() == "chrome, PID 301",
+            "Processes must have a readable name");
+        group.Children.Add(new(new ProcessInfo(302, "chrome", null, null, null, 0, false)));
+        Check(group.ToString() == "chrome, 2 processes", "A group must say how many processes it holds");
+        var rule = new RuleRowViewModel(new BandwidthRule { Name = "Browser", MatchValue = "chrome.exe", UploadBytesPerSecond = 2048 }) { Priority = 3 };
+        Check(rule.ToString() == "Browser, priority 3, App name · chrome.exe, download unlimited, upload 2 KB/s, on",
+            "A rule must be described by its target, limits, and state");
     }
 
     private static void Check(bool condition, string message)
@@ -125,6 +177,7 @@ internal static class DashboardChecks
     private sealed class FakeEngine : IThrottlingEngine
     {
         public EngineStatus Status { get; private set; }
+        public Action OnStart { get; set; } = () => throw new InvalidOperationException("Tests must not start capture");
         public event EventHandler<EngineStatusChangedEventArgs>? StatusChanged;
         public event EventHandler<ProcessThroughputEventArgs>? ProcessThroughput;
         public event EventHandler<EngineThroughputEventArgs>? Throughput { add { } remove { } }
@@ -134,7 +187,7 @@ internal static class DashboardChecks
             StatusChanged?.Invoke(this, new(status, null));
         }
         public void Emit(params ProcessThroughputSample[] samples) => ProcessThroughput?.Invoke(this, new(samples));
-        public void Start() => throw new InvalidOperationException("Tests must not start capture");
+        public void Start() => OnStart();
         public void Stop() { }
         public void UpdateRules(IReadOnlyList<BandwidthRule> rules) { }
         public void Dispose() { }

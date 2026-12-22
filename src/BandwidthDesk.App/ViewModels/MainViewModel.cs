@@ -27,6 +27,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     private readonly EventHandler<AppTheme> _themeChangedHandler;
     private bool _processRefreshPending;
     private bool _initialized;
+    private bool _viewVisible = true;
     private bool _disposed;
     private IReadOnlyList<ProcessInfo> _lastProcessSnapshot = Array.Empty<ProcessInfo>();
     private Dictionary<int, ProcessThroughputSample> _lastProcessRates = new();
@@ -49,8 +50,9 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     [ObservableProperty] private bool _sortDescending;
     [ObservableProperty] private bool _isRefreshingProcesses;
     [ObservableProperty] private int _visibleApplicationCount;
-    [ObservableProperty] private int _visibleProcessCount;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(VisibleProcessSummary))] private int _visibleProcessCount;
     [ObservableProperty] private int _savedRuleCount;
+    public string VisibleProcessSummary => VisibleProcessCount == 1 ? "1 process" : $"{VisibleProcessCount} processes";
     public bool IsEngineRunning => EngineStatus == EngineStatus.Running;
     public int ActiveRuleCount => IsEngineRunning ? Rules.Count(r => r.IsActivelyLimited) : 0;
     [ObservableProperty] private string _lastRefreshMessage = "Waiting for first scan";
@@ -132,31 +134,47 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _clockTimer.Start();
 
-        if (IsElevated)
-        {
-            try
-            {
-                _services.Engine.Start();
-            }
-            catch (Exception ex)
-            {
-                Log.Error(ex, "Failed to start engine");
-                EngineStatus = EngineStatus.Faulted;
-                EngineStatusMessage = ex switch
-                {
-                    DllNotFoundException => "Place WinDivert.dll and WinDivert64.sys next to BandwidthDesk.exe, then reopen the app.",
-                    BadImageFormatException => "Use the x64 WinDivert files next to BandwidthDesk.exe, then reopen the app.",
-                    _ => ex.Message,
-                };
-            }
-        }
-        else
-        {
-            EngineStatusMessage = "Not elevated — restart as Administrator to apply limits.";
-        }
+        if (IsElevated) StartEngine();
+        else EngineStatusMessage = "Not elevated — restart as Administrator to apply limits.";
 
         await RefreshProcessesAsync();
-        if (!_disposed) _processTimer.Start();
+        if (!_disposed && _viewVisible) _processTimer.Start();
+    }
+
+    private bool CanStartEngine() => EngineStatus == EngineStatus.Faulted;
+
+    /// <summary>Starts capture. Also bound to "Try again" after the engine could not start or stopped by itself.</summary>
+    [RelayCommand(CanExecute = nameof(CanStartEngine))]
+    private void StartEngine()
+    {
+        try
+        {
+            _services.Engine.Start();
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Failed to start engine");
+            EngineStatus = EngineStatus.Faulted;
+            EngineStatusMessage = ex switch
+            {
+                DllNotFoundException => "Place WinDivert.dll and WinDivert64.sys next to BandwidthDesk.exe, then try again.",
+                BadImageFormatException => "Use the x64 WinDivert files next to BandwidthDesk.exe, then try again.",
+                _ => ex.Message,
+            };
+        }
+    }
+
+    /// <summary>Stops process scans while the window is hidden, and catches up as soon as it is shown.</summary>
+    public void SetViewVisible(bool visible)
+    {
+        if (_viewVisible == visible) return;
+        _viewVisible = visible;
+        if (!visible) _processTimer.Stop();
+        else if (_initialized && !_disposed)
+        {
+            _processTimer.Start();
+            _ = RefreshProcessesAsync();
+        }
     }
 
     private void RuleManagerOnRulesChanged(object? sender, EventArgs e) => SyncRulesFromManager();
@@ -203,7 +221,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         if (!string.IsNullOrWhiteSpace(settingsWarning))
         {
             ThemedDialog.Show(owner,
-                "Settings file was preserved",
+                "Settings could not be loaded",
                 settingsWarning,
                 ThemedDialogKind.Warning,
                 ThemedDialogButtons.Ok);
@@ -242,9 +260,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         NotifyMoveCommands();
     }
 
-    partial void OnIsRefreshingProcessesChanged(bool value) =>
-        RefreshProcessesCommand.NotifyCanExecuteChanged();
-
     partial void OnSortKeyChanged(ProcessSortKey value)
     {
         _settings.ProcessSort = value;
@@ -276,9 +291,8 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool CanRefreshProcesses() => !IsRefreshingProcesses;
-
-    [RelayCommand(CanExecute = nameof(CanRefreshProcesses))]
+    // Overlapping requests are merged below, so Refresh stays available instead of flickering on every scan.
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task RefreshProcessesAsync()
     {
         if (_disposed) return;
@@ -298,7 +312,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 if (_disposed) return;
                 _lastProcessSnapshot = procs;
                 RebuildGroups(procs);
-                LastRefreshMessage = $"Updated {DateTime.Now:h:mm:ss tt}";
+                LastRefreshMessage = $"Updated {DateTime.Now:T}";
             }
             while (_processRefreshPending && !_disposed);
         }
@@ -766,6 +780,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(IsEngineRunning));
         OnPropertyChanged(nameof(ActiveRuleCount));
+        StartEngineCommand.NotifyCanExecuteChanged();
     }
 
     private void OnEngineStatusChanged(object? sender, EngineStatusChangedEventArgs e)

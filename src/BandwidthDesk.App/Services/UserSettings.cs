@@ -52,42 +52,14 @@ public enum RateUnit
     MBps,
 }
 
+/// <summary>The current user's settings.json.</summary>
 public static class UserSettingsStore
 {
-    private static readonly string Path = System.IO.Path.Combine(AppPaths.DataDirectory, "settings.json");
-    private static string? _lastLoadWarningMessage;
+    private static readonly UserSettingsFile Settings = new(Path.Combine(AppPaths.DataDirectory, "settings.json"));
 
-    private static readonly JsonSerializerOptions Json = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() },
-    };
+    public static UserSettings Load() => Settings.Load();
 
-    public static UserSettings Load()
-    {
-        try
-        {
-            if (!File.Exists(Path)) return new UserSettings { Theme = AppTheme.Light };
-            var text = File.ReadAllText(Path);
-            return JsonSerializer.Deserialize<UserSettings>(text, Json) ?? new UserSettings();
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Failed to load user settings; using defaults");
-            var backupPath = PreserveCorruptFile(Path, ex);
-            _lastLoadWarningMessage = backupPath is null
-                ? "BandwidthDesk could not read settings.json and used default settings. The original file could not be moved; check the log before saving settings."
-                : $"BandwidthDesk could not read settings.json and used default settings. The unreadable file was preserved as {backupPath}.";
-            return new UserSettings();
-        }
-    }
-
-    public static string? ConsumeLastLoadWarning()
-    {
-        var warning = _lastLoadWarningMessage;
-        _lastLoadWarningMessage = null;
-        return warning;
-    }
+    public static string? ConsumeLastLoadWarning() => Settings.ConsumeLoadWarning();
 
     public static void Save(UserSettings settings)
     {
@@ -101,18 +73,83 @@ public static class UserSettingsStore
         }
     }
 
-    public static void SaveOrThrow(UserSettings settings)
+    public static void SaveOrThrow(UserSettings settings) => Settings.Save(settings);
+}
+
+/// <summary>
+/// Stores settings as JSON on disk. Settings are loaded again before almost every change, so a file that
+/// is only locked for a moment must be neither replaced nor set aside as corrupt.
+/// </summary>
+public sealed class UserSettingsFile(string path)
+{
+    private string? _lastGoodText;
+    private bool _saveBlocked;
+    private string? _loadWarning;
+
+    private static readonly JsonSerializerOptions Json = new()
     {
-        var dir = System.IO.Path.GetDirectoryName(Path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        var tempPath = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public UserSettings Load()
+    {
         try
         {
-            File.WriteAllText(tempPath, JsonSerializer.Serialize(settings, Json));
-            File.Move(tempPath, Path, overwrite: true);
+            string? text = File.Exists(path) ? File.ReadAllText(path) : null;
+            var settings = Parse(text);
+            _lastGoodText = text;
+            _saveBlocked = false;
+            return settings;
+        }
+        catch (JsonException ex)
+        {
+            Log.Warning(ex, "Settings file is corrupt; using defaults");
+            var backupPath = PreserveCorruptFile(path, ex);
+            _lastGoodText = null;
+            _saveBlocked = backupPath is null;
+            _loadWarning = backupPath is null
+                ? "BandwidthDesk could not read settings.json and used default settings. The original file could not be moved, so changes to settings are not saved."
+                : $"BandwidthDesk could not read settings.json and used default settings. The unreadable file was preserved as {backupPath}.";
+            return Parse(null);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to open the settings file; using the last known settings");
+            _saveBlocked = true;
+            _loadWarning = "BandwidthDesk could not open settings.json. Changes to settings are not saved until it can be read again.";
+            return Parse(_lastGoodText);
+        }
+    }
+
+    public string? ConsumeLoadWarning()
+    {
+        var warning = _loadWarning;
+        _loadWarning = null;
+        return warning;
+    }
+
+    public void Save(UserSettings settings)
+    {
+        if (_saveBlocked)
+            throw new IOException("Settings were not saved, because settings.json could not be read and might be overwritten.");
+
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        var tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            var text = JsonSerializer.Serialize(settings, Json);
+            File.WriteAllText(tempPath, text);
+            File.Move(tempPath, path, overwrite: true);
+            _lastGoodText = text;
         }
         finally { File.Delete(tempPath); }
     }
+
+    private static UserSettings Parse(string? text) =>
+        text is null ? new UserSettings { Theme = AppTheme.Light }
+            : JsonSerializer.Deserialize<UserSettings>(text, Json) ?? new UserSettings();
 
     private static string? PreserveCorruptFile(string path, Exception cause)
     {
@@ -121,13 +158,13 @@ public static class UserSettingsStore
             if (!File.Exists(path))
                 return null;
 
-            var dir = System.IO.Path.GetDirectoryName(path) ?? string.Empty;
-            var name = System.IO.Path.GetFileNameWithoutExtension(path);
+            var dir = Path.GetDirectoryName(path) ?? string.Empty;
+            var name = Path.GetFileNameWithoutExtension(path);
             var timestamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-            var backupPath = System.IO.Path.Combine(dir, $"{name}.corrupt-{timestamp}.json");
+            var backupPath = Path.Combine(dir, $"{name}.corrupt-{timestamp}.json");
             int suffix = 2;
             while (File.Exists(backupPath))
-                backupPath = System.IO.Path.Combine(dir, $"{name}.corrupt-{timestamp}-{suffix++}.json");
+                backupPath = Path.Combine(dir, $"{name}.corrupt-{timestamp}-{suffix++}.json");
 
             File.Move(path, backupPath);
             Log.Warning(cause, "Preserved unreadable settings file at {BackupPath}", backupPath);

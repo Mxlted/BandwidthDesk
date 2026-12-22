@@ -30,6 +30,11 @@ public partial class ThemedDialog : Window
     {
         var d = new ThemedDialog();
         if (owner is not null && !ReferenceEquals(owner, d)) d.Owner = owner;
+        else
+        {
+            d.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            d.ShowInTaskbar = true;
+        }
 
         d.Title = "BandwidthDesk";
         d.HeaderText.Text = header;

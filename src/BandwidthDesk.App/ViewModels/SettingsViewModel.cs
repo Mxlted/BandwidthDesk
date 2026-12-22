@@ -415,7 +415,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private void Status(string message)
     {
         StatusMessage = message;
-        Log.Information(message);
+        Log.Information("Settings: {Status}", message);
     }
 
     private bool CanAddSchedule() => Profiles.Count != 0;

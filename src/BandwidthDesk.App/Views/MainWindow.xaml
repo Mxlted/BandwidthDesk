@@ -246,7 +246,7 @@
                                        TextTrimming="CharacterEllipsis" ToolTip="{Binding MatchSummary}" />
                         </StackPanel>
                         <Button Grid.Column="1" Style="{StaticResource Button.Ghost}" Padding="7" ToolTip="Edit rule"
-                                AutomationProperties.Name="Edit rule" VerticalAlignment="Center"
+                                AutomationProperties.Name="{Binding Name, StringFormat=Edit {0}}" VerticalAlignment="Center"
                                 Command="{Binding DataContext.EditRuleForRowCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                 CommandParameter="{Binding}">
                             <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE70F;" Foreground="{DynamicResource Brush.Accent}" />
@@ -400,8 +400,12 @@
                     </Style.Triggers>
                 </Style>
             </Border.Style>
-            <TextBlock Text="{Binding EngineStatusMessage, StringFormat=Limits paused. {0}}" TextWrapping="Wrap"
-                       Foreground="{DynamicResource Brush.Danger}" ToolTip="{Binding EngineStatusMessage}" MaxHeight="54" TextTrimming="CharacterEllipsis" />
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="Try again" Margin="12,0,0,0" VerticalAlignment="Center"
+                        Command="{Binding StartEngineCommand}" />
+                <TextBlock Text="{Binding EngineStatusMessage, StringFormat=Limits paused. {0}}" TextWrapping="Wrap" VerticalAlignment="Center"
+                           Foreground="{DynamicResource Brush.Danger}" ToolTip="{Binding EngineStatusMessage}" MaxHeight="54" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
         </Border>
 
         <Grid Grid.Row="2" Margin="0,0,0,14">
@@ -491,7 +495,7 @@
                             <TextBlock Text="VISIBLE APPS" Style="{StaticResource Text.Eyebrow}" Foreground="{DynamicResource Brush.Apps}" />
                         </DockPanel>
                         <TextBlock Text="{Binding VisibleApplicationCount}" Style="{StaticResource Text.Metric}" Margin="0,1,0,0" />
-                        <TextBlock Text="{Binding VisibleProcessCount, StringFormat={}{0} processes}" Style="{StaticResource Text.Subtle}" />
+                        <TextBlock Text="{Binding VisibleProcessSummary}" Style="{StaticResource Text.Subtle}" />
                     </StackPanel>
                 </Border>
                 <Border Grid.Column="2" CornerRadius="{StaticResource Corner.Lg}" Background="{DynamicResource Brush.AccentSoft}" Padding="14,10">
@@ -631,7 +635,7 @@
                     </Grid>
 
                     <Grid Grid.Row="3" Margin="10,0,8,0">
-                        <TreeView x:Name="ProcessTree"
+                        <TreeView x:Name="ProcessTree" AutomationProperties.Name="Running applications"
                                   ItemsSource="{Binding ProcessGroups}"
                                   SelectedItemChanged="ProcessTree_OnSelectedItemChanged"
                                   MouseDoubleClick="ProcessTree_OnMouseDoubleClick"
@@ -710,7 +714,7 @@
                     </Grid>
 
                     <Grid Grid.Row="1" Margin="12,0,8,0">
-                        <ListBox x:Name="RulesList" ItemsSource="{Binding Rules}"
+                        <ListBox x:Name="RulesList" AutomationProperties.Name="Bandwidth rules" ItemsSource="{Binding Rules}"
                                  SelectedItem="{Binding SelectedRule}"
                                  ItemTemplate="{StaticResource RuleCardTemplate}"
                                  Background="Transparent" BorderThickness="0"
@@ -719,6 +723,8 @@
                             <ListBox.InputBindings>
                                 <KeyBinding Key="Up" Modifiers="Alt" Command="{Binding MoveRuleUpCommand}" />
                                 <KeyBinding Key="Down" Modifiers="Alt" Command="{Binding MoveRuleDownCommand}" />
+                                <KeyBinding Key="Enter" Command="{Binding EditRuleCommand}" />
+                                <KeyBinding Key="Delete" Command="{Binding DeleteRuleCommand}" />
                             </ListBox.InputBindings>
                             <ListBox.ItemContainerStyle>
                                 <Style TargetType="ListBoxItem" BasedOn="{StaticResource RuleListItem}">
@@ -727,13 +733,13 @@
                                     <Setter Property="ContextMenu">
                                         <Setter.Value>
                                             <ContextMenu DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
-                                                <MenuItem Header="Edit…" Command="{Binding EditRuleCommand}" />
+                                                <MenuItem Header="Edit…" InputGestureText="Enter" Command="{Binding EditRuleCommand}" />
                                                 <MenuItem Header="Toggle enabled" Command="{Binding ToggleSelectedRuleCommand}" />
                                                 <Separator />
                                                 <MenuItem Header="Move up" InputGestureText="Alt+↑" Command="{Binding MoveRuleUpCommand}" />
                                                 <MenuItem Header="Move down" InputGestureText="Alt+↓" Command="{Binding MoveRuleDownCommand}" />
                                                 <Separator />
-                                                <MenuItem Header="Delete" Command="{Binding DeleteRuleCommand}" />
+                                                <MenuItem Header="Delete" InputGestureText="Del" Command="{Binding DeleteRuleCommand}" />
                                             </ContextMenu>
                                         </Setter.Value>
                                     </Setter>

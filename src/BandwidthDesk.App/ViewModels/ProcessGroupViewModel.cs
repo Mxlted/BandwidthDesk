@@ -38,6 +38,10 @@ public sealed partial class ProcessGroupViewModel : ObservableObject
     }
 
     public int InstanceCount => Children.Count;
+
+    /// <summary>What a screen reader announces for this row.</summary>
+    public override string ToString() => $"{Name}, {InstanceCount} {(InstanceCount == 1 ? "process" : "processes")}";
+
     // A name can group executables from different installations.
     public string? CommonExecutablePath =>
         ExecutablePath != "—" && Children.Count > 0

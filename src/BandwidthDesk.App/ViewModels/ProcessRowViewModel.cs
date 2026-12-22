@@ -26,6 +26,9 @@ public sealed partial class ProcessRowViewModel : ObservableObject
     public string? CompanyName => Info.CompanyName;
     public bool IsMicrosoft => Info.IsMicrosoft;
 
+    /// <summary>What a screen reader announces for this row.</summary>
+    public override string ToString() => $"{Name}, PID {ProcessId}";
+
     /// <summary>Update the underlying snapshot in place; raises change notifications for fields that may have moved.</summary>
     public void UpdateInfo(ProcessInfo info)
     {

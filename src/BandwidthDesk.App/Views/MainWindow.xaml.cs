@@ -36,13 +36,17 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) => RestoreWindowPlacement();
         StateChanged += MainWindow_StateChanged;
+        IsVisibleChanged += (_, _) => UpdateScanning();
         Closing += MainWindow_Closing;
         Closed += MainWindow_Closed;
         Loaded += async (_, _) => await ViewModel.InitializeAsync();
     }
 
+    private void UpdateScanning() => ViewModel.SetViewVisible(IsVisible && WindowState != WindowState.Minimized);
+
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
+        UpdateScanning();
         if (WindowState != WindowState.Minimized)
         {
             _lastVisibleState = WindowState;
@@ -107,7 +111,7 @@ public partial class MainWindow : Window
         App.Services.TrayIcon.NotifyWindowHidden(settings);
     }
 
-    private void RestoreFromTray()
+    internal void RestoreFromTray()
     {
         if (WindowState == WindowState.Minimized)
             WindowState = _lastVisibleState;

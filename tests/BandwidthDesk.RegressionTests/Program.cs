@@ -32,6 +32,7 @@ internal static class Program
             }
             await CheckProfileImports(root);
             await CheckRulePersistence(root);
+            CheckSettingsFile(root);
             await RuleFeatureChecks.Run(root);
             await ScheduleChecks.Run(root);
             CheckRateInputs();
@@ -137,6 +138,36 @@ internal static class Program
         }));
         Check((await store.LoadAsync()).Count == 2, "Rejected duplicate targets must not replace stored rules");
         Console.WriteLine("PASS rule validation, ID repair, access failures, cancellation, and corruption recovery");
+    }
+
+    private static void CheckSettingsFile(string root)
+    {
+        var path = Path.Combine(root, "settings.json");
+        var file = new UserSettingsFile(path);
+        Check(file.Load().Theme == AppTheme.Light, "A new install must start with the Light theme");
+        file.Save(new UserSettings { Theme = AppTheme.Oled, CloseToTray = true });
+        var original = File.ReadAllText(path);
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var settings = file.Load();
+            Check(settings.Theme == AppTheme.Oled && settings.CloseToTray, "A locked file must not reset the settings in use");
+            try { file.Save(settings); throw new InvalidOperationException("Unread settings must not be overwritten"); }
+            catch (IOException) { }
+            Check(new UserSettingsFile(path).Load().Theme == AppTheme.Light, "Defaults apply when nothing was read yet");
+        }
+        Check(File.ReadAllText(path) == original && file.ConsumeLoadWarning() is not null
+            && !System.IO.Directory.EnumerateFiles(root, "settings.corrupt-*.json").Any(),
+            "A locked file must stay in place and produce a warning");
+        file.Save(file.Load());
+
+        File.WriteAllText(path, "{ \"Theme\": ");
+        Check(file.Load().Theme == AppTheme.Light && file.ConsumeLoadWarning() is not null && file.ConsumeLoadWarning() is null,
+            "Corrupt settings must fall back to a new install's defaults and warn once");
+        Check(System.IO.Directory.EnumerateFiles(root, "settings.corrupt-*.json").Count() == 1 && !File.Exists(path),
+            "Corrupt settings must be set aside for recovery");
+        file.Save(new UserSettings { Theme = AppTheme.Dark });
+        Check(file.Load().Theme == AppTheme.Dark, "Settings must save again after recovery");
+        Console.WriteLine("PASS settings defaults, locked files, corruption recovery, and warnings");
     }
 
     private static void CheckRateInputs()

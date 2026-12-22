@@ -1,4 +1,5 @@
 using System;
+using BandwidthDesk.App.Converters;
 using BandwidthDesk.Core.Models;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -38,6 +39,14 @@ public sealed partial class RuleRowViewModel : ObservableObject
     public string LifetimeText => Rule.ExpiresAtUtc is { } end
         ? $"{(IsExpired ? "Ended" : "Ends")} {end.ToLocalTime():g}"
         : $"{Rule.DurationMinutes} min when enabled";
+
+    /// <summary>What a screen reader announces for this card.</summary>
+    public override string ToString() =>
+        $"{Name}, priority {Priority}, {MatchSummary}, download {DescribeLimit(DownloadBytesPerSecond)}, "
+        + $"upload {DescribeLimit(UploadBytesPerSecond)}, {(IsExpired ? "expired" : Enabled ? "on" : "off")}";
+
+    private static string DescribeLimit(long bytesPerSecond) =>
+        bytesPerSecond > 0 ? ByteRateConverter.Format(bytesPerSecond) : "unlimited";
 
     public bool RefreshLifetime(DateTimeOffset now)
     {

@@ -273,6 +273,9 @@
                         <Trigger Property="IsKeyboardFocused" Value="True">
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Brush.Accent}" />
                         </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -570,6 +573,7 @@
                                 </Grid.ColumnDefinitions>
                                 <ToggleButton x:Name="Expander" Grid.Column="0"
                                               Style="{StaticResource TreeView.Expander}"
+                                              AutomationProperties.Name="Show processes"
                                               IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}}"
                                               ClickMode="Press" />
                                 <ContentPresenter x:Name="PART_Header" Grid.Column="1"
