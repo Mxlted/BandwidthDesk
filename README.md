@@ -4,7 +4,7 @@
 
 A Windows app that caps how fast individual programs can upload and download. Think of it like a speed limit you can apply to just Chrome, or just a Steam download, without slowing anything else down.
 
-> **Status:** v0.4.0. Works for IPv4 and IPv6 TCP/UDP traffic when the WinDivert driver files are present and the app is running as Administrator. See [Known limitations](#known-limitations).
+> **Status:** v0.5.0. Works for IPv4 and IPv6 TCP/UDP traffic when the WinDivert driver files are present and the app is running as Administrator. See [Known limitations](#known-limitations).
 
 ---
 
@@ -30,7 +30,7 @@ A Windows app that caps how fast individual programs can upload and download. Th
 
 ## Downloads
 
-[Download BandwidthDesk for Windows x64](https://github.com/Mxlted/BandwidthDesk/releases/latest). Choose the installer for a Start menu shortcut, or extract the portable ZIP to a folder and run BandwidthDesk.exe. Both v0.4.0 packages include the .NET runtime and WinDivert. Run as Administrator to apply bandwidth limits.
+[Download BandwidthDesk for Windows x64](https://github.com/Mxlted/BandwidthDesk/releases/latest). Choose the installer for a Start menu shortcut, or extract the portable ZIP to a folder and run BandwidthDesk.exe. Both v0.5.0 packages include the .NET runtime and WinDivert. Run as Administrator to apply bandwidth limits.
 
 ## What you need
 
@@ -49,7 +49,7 @@ BandwidthDesk uses [WinDivert](https://reqrypt.org/windivert.html), a small sign
    * `WinDivert64.sys`
 3. When you build, they get copied next to the app automatically. The driver installs itself the first time the app starts capturing packets.
 
-The v0.4.0 packages include the WinDivert 2.2.2 x64 runtime and its license in `WinDivert-LICENSE.txt`. The corresponding source and build scripts are available in the [WinDivert v2.2.2 source tree](https://github.com/basil00/WinDivert/tree/v2.2.2).
+The v0.5.0 packages include the WinDivert 2.2.2 x64 runtime and its license in `WinDivert-LICENSE.txt`. The corresponding source and build scripts are available in the [WinDivert v2.2.2 source tree](https://github.com/basil00/WinDivert/tree/v2.2.2).
 
 ---
 
