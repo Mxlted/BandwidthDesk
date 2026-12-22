@@ -6,6 +6,7 @@ namespace BandwidthDesk.Engine.WinDivert;
 /// <summary>
 /// Simple thread-safe token bucket measured in bytes.
 /// Capacity == burst allowed above the steady rate.
+/// Backlog == bytes that may be waiting for their turn before further packets are refused.
 /// </summary>
 internal sealed class TokenBucket
 {
@@ -13,12 +14,14 @@ internal sealed class TokenBucket
     private double _tokens;
     private double _ratePerSecond;
     private double _capacity;
+    private readonly double _maxBacklog;
     private long _lastTicks;
 
-    public TokenBucket(double ratePerSecond, double capacity)
+    public TokenBucket(double ratePerSecond, double capacity, double maxBacklog)
     {
         _ratePerSecond = ratePerSecond;
         _capacity = capacity;
+        _maxBacklog = maxBacklog;
         _tokens = capacity;
         _lastTicks = Stopwatch.GetTimestamp();
     }
@@ -40,26 +43,28 @@ internal sealed class TokenBucket
     }
 
     /// <summary>
-    /// Reserves tokens for <paramref name="bytes"/> and returns the stopwatch timestamp when the
-    /// packet should be sent. The bucket may go negative to model accumulated pacing debt.
+    /// Reserves tokens for <paramref name="bytes"/> and gives the stopwatch timestamp when the packet
+    /// should be sent. The bucket goes negative to model packets already waiting. Returns false without
+    /// reserving anything once the allowed backlog is waiting.
     /// </summary>
-    public long Reserve(int bytes)
+    public bool TryReserve(int bytes, out long dueTicks)
     {
         lock (_gate)
         {
             Refill();
             long now = Stopwatch.GetTimestamp();
-            if (_tokens >= bytes)
-            {
-                _tokens -= bytes;
-                return now;
-            }
+            dueTicks = now;
+            if (_tokens <= -_maxBacklog)
+                return false;
 
             double needed = bytes - _tokens;
-            double seconds = needed / Math.Max(_ratePerSecond, 1);
             _tokens -= bytes;
-            long delayTicks = (long)Math.Ceiling(seconds * Stopwatch.Frequency);
-            return now + Math.Max(delayTicks, 1);
+            if (needed > 0)
+            {
+                double seconds = needed / Math.Max(_ratePerSecond, 1);
+                dueTicks = now + Math.Max((long)Math.Ceiling(seconds * Stopwatch.Frequency), 1);
+            }
+            return true;
         }
     }
 

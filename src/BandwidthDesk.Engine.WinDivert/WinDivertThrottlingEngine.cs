@@ -2,8 +2,10 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
 using BandwidthDesk.Core.Models;
@@ -23,6 +25,8 @@ namespace BandwidthDesk.Engine.WinDivert;
 ///      → find matching rule → reserve tokens from that rule's directional bucket.
 ///   3. If the packet is due now, reinject immediately. If it needs pacing, copy packet/address
 ///      metadata into a bounded delayed-send queue so unrelated traffic can continue flowing.
+///   4. Packets of one process and direction always leave in arrival order, so a packet that is due
+///      joins the queue while earlier ones are still in it.
 ///
 /// This is the canonical user-mode approach on Windows. WinDivert ships a signed kernel
 /// driver (WinDivert64.sys) which the DLL installs on first open. Admin rights required.
@@ -30,21 +34,29 @@ namespace BandwidthDesk.Engine.WinDivert;
 [SupportedOSPlatform("windows")]
 public sealed class WinDivertThrottlingEngine : IThrottlingEngine
 {
-    private const int PacketBufferSize = 0xFFFF;
-    private const string CaptureFilter = "(ip or ipv6) and (tcp or udp)";
+    private const int PacketBufferSize = 40 + 0xFFFF; // WINDIVERT_MTU_MAX: IPv6 header plus largest payload.
     private const int ConnectionSnapshotIntervalMilliseconds = 250;
-    private const int MaxDelayedPackets = 8192;
+
+    // Memory limits for the whole queue. Each rule's own backlog limit is well below them.
+    private const int MaxDelayedPackets = 32768;
     private const long MaxDelayedBytes = 32L * 1024 * 1024;
 
+    // Receive errors that mean the handle is finished: invalid handle, shut down, aborted.
+    private static readonly int[] FatalReceiveErrors = [6, 232, 995];
+    private const int MaxReceiveFailures = 20;
+    private const int ReceiveRetryMilliseconds = 25;
+
+    private readonly IPacketDriver _driver;
     private readonly object _gate = new();
     private readonly object _delayGate = new();
-    private IntPtr _handle = WinDivertNative.InvalidHandle;
     private Thread? _worker;
     private Thread? _connTableWorker;
     private Thread? _throughputWorker;
     private Thread? _delayedSenderWorker;
     private CancellationTokenSource? _cts;
     private readonly PriorityQueue<DelayedPacket, DelayedPacketPriority> _delayedPackets = new();
+    // Packets queued or being sent by the delayed sender, per process and direction.
+    private readonly Dictionary<PacketFlow, WaitingPackets> _waiting = new();
     private long _delayedPacketBytes;
     private long _delayedSequence;
     private bool _acceptDelayedPackets;
@@ -55,10 +67,22 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
     // Active rule -> compiled state. Replaced atomically via Volatile.Write.
     private CompiledRules _compiled = CompiledRules.Empty;
 
-    // Cached pid lookups. Refreshed periodically by _connTableWorker.
+    // Cached pid lookups. Refreshed periodically by _connTableWorker, and by the packet worker when it
+    // meets a connection that is not listed yet.
+    private readonly object _connGate = new();
     private Dictionary<ConnectionTable.ConnectionKey, int> _connSnapshot = new();
+    private int _connSweep;
+
+    // Packet worker only: endpoints already looked up again since the last periodic snapshot.
+    private readonly HashSet<ConnectionTable.ConnectionKey> _rescannedEndpoints = new();
+    private int _rescannedSweep;
+    private long _nextRescanTicks;
 
     private EngineStatus _status = EngineStatus.Stopped;
+
+    public WinDivertThrottlingEngine() : this(new WinDivertDriver()) { }
+
+    internal WinDivertThrottlingEngine(IPacketDriver driver) => _driver = driver;
 
     public EngineStatus Status
     {
@@ -69,7 +93,7 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
     public event EventHandler<EngineThroughputEventArgs>? Throughput;
     public event EventHandler<ProcessThroughputEventArgs>? ProcessThroughput;
 
-    // Per-PID byte counters for the current 1s window. ConcurrentDictionary because the
+    // Per-PID byte counters since the last emit. ConcurrentDictionary because the
     // worker thread mutates while the throughput emitter (also worker thread, but logically separate)
     // drains it. Reset to empty on each emit.
     private ConcurrentDictionary<int, ProcessCounters> _pidCounters = new();
@@ -85,54 +109,16 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
 
             try
             {
-                _handle = WinDivertNative.WinDivertOpen(
-                    CaptureFilter,
-                    WinDivertNative.Layer.Network,
-                    priority: 0,
-                    WinDivertNative.Flag.None);
-
-                if (_handle == WinDivertNative.InvalidHandle)
-                {
-                    int err = Marshal.GetLastWin32Error();
-                    throw new InvalidOperationException(
-                        $"WinDivertOpen failed (Win32 error {err}). " +
-                        "Make sure you are running as Administrator and that WinDivert.dll + WinDivert64.sys are next to the executable.");
-                }
-
-                SetParamOrLog(WinDivertNative.Param.QueueLength, 8192);
-                SetParamOrLog(WinDivertNative.Param.QueueTime, 2000);
-                SetParamOrLog(WinDivertNative.Param.QueueSize, 33554432);
+                _driver.Open();
 
                 _cts = new CancellationTokenSource();
+                var ct = _cts.Token;
                 ResetDelayedQueueForStart();
 
-                _delayedSenderWorker = new Thread(DelayedSendLoop)
-                {
-                    Name = "BandwidthDesk-DelayedSend",
-                    IsBackground = true,
-                };
-                _delayedSenderWorker.Start();
-
-                _worker = new Thread(WorkerLoop)
-                {
-                    Name = "BandwidthDesk-WinDivert",
-                    IsBackground = true,
-                };
-                _worker.Start();
-
-                _connTableWorker = new Thread(ConnectionTableLoop)
-                {
-                    Name = "BandwidthDesk-ConnTable",
-                    IsBackground = true,
-                };
-                _connTableWorker.Start();
-
-                _throughputWorker = new Thread(ThroughputLoop)
-                {
-                    Name = "BandwidthDesk-Throughput",
-                    IsBackground = true,
-                };
-                _throughputWorker.Start();
+                _delayedSenderWorker = StartThread("BandwidthDesk-DelayedSend", DelayedSendLoop);
+                _worker = StartThread("BandwidthDesk-WinDivert", () => WorkerLoop(ct));
+                _connTableWorker = StartThread("BandwidthDesk-ConnTable", () => ConnectionTableLoop(ct));
+                _throughputWorker = StartThread("BandwidthDesk-Throughput", () => ThroughputLoop(ct));
 
                 SetStatus(EngineStatus.Running, null);
                 Log.Information("WinDivert engine started");
@@ -144,11 +130,18 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
                 _cts?.Cancel();
                 RequestDelayedSenderStop(forceDrain: true);
                 _delayedSenderWorker?.Join(TimeSpan.FromSeconds(1));
-                SafeClose();
+                _driver.Close();
                 SetStatus(EngineStatus.Faulted, ex.Message);
                 throw;
             }
         }
+    }
+
+    private static Thread StartThread(string name, Action body)
+    {
+        var thread = new Thread(() => body()) { Name = name, IsBackground = true };
+        thread.Start();
+        return thread;
     }
 
     public void Stop()
@@ -177,10 +170,7 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
         {
             Volatile.Write(ref _acceptDelayedPackets, false);
             cts?.Cancel();
-            if (_handle != WinDivertNative.InvalidHandle)
-            {
-                WinDivertNative.WinDivertShutdown(_handle, WinDivertNative.ShutdownHow.Recv);
-            }
+            _driver.StopReceiving();
 
             worker?.Join(TimeSpan.FromSeconds(3));
             conn?.Join(TimeSpan.FromSeconds(2));
@@ -193,9 +183,7 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
         }
         finally
         {
-            if (_handle != WinDivertNative.InvalidHandle)
-                WinDivertNative.WinDivertShutdown(_handle, WinDivertNative.ShutdownHow.Send);
-            SafeClose();
+            _driver.Close();
             cts?.Dispose();
             SetStatus(EngineStatus.Stopped, null);
             Log.Information("WinDivert engine stopped");
@@ -204,30 +192,28 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
 
     public void UpdateRules(IReadOnlyList<BandwidthRule> rules)
     {
-        var compiled = CompiledRules.Build(rules);
+        var compiled = CompiledRules.Build(rules, Volatile.Read(ref _compiled));
         Volatile.Write(ref _compiled, compiled);
+        ReleasePacketsFromChangedRules(compiled);
         Log.Information("Engine rules updated; count={Count}", rules.Count);
     }
 
     public void Dispose() => Stop();
 
-    private void SafeClose()
+    /// <summary>
+    /// Fails open. While the handle stays open Windows keeps diverting traffic to it, so closing it is
+    /// what returns the network to normal after a worker can no longer do its job.
+    /// </summary>
+    private void Fault(Exception ex)
     {
-        var handle = Interlocked.Exchange(ref _handle, WinDivertNative.InvalidHandle);
-        if (handle != WinDivertNative.InvalidHandle)
-        {
-            try { WinDivertNative.WinDivertClose(handle); }
-            catch (Exception ex) { Log.Warning(ex, "WinDivertClose threw"); }
-        }
-    }
-
-    private void SetParamOrLog(WinDivertNative.Param param, ulong value)
-    {
-        if (WinDivertNative.WinDivertSetParam(_handle, param, value))
-            return;
-
-        int err = Marshal.GetLastWin32Error();
-        Log.Warning("WinDivertSetParam failed; param={Param} value={Value} err={Err}", param, value, err);
+        Log.Error(ex, "Packet engine failed; closing the capture handle to restore normal traffic");
+        _cts?.Cancel();
+        RequestDelayedSenderStop(forceDrain: false);
+        // A restart reuses the queue, so the old sender must be gone before the fault is reported.
+        if (_delayedSenderWorker is { } sender && sender != Thread.CurrentThread)
+            sender.Join(TimeSpan.FromSeconds(1));
+        _driver.Close();
+        SetStatus(EngineStatus.Faulted, ex.Message);
     }
 
     private void SetStatus(EngineStatus s, string? msg)
@@ -237,118 +223,100 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
         catch (Exception ex) { Log.Warning(ex, "StatusChanged handler threw"); }
     }
 
-    private void ConnectionTableLoop()
+    private void ConnectionTableLoop(CancellationToken ct)
     {
-        var ct = _cts?.Token ?? CancellationToken.None;
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                var snap = ConnectionTable.Snapshot();
-                Volatile.Write(ref _connSnapshot, snap);
+                RefreshConnections();
+                Interlocked.Increment(ref _connSweep);
                 ct.WaitHandle.WaitOne(ConnectionSnapshotIntervalMilliseconds);
             }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
-            Log.Warning(ex, "Connection-table worker faulted");
+            if (!ct.IsCancellationRequested) Log.Warning(ex, "Connection-table worker faulted");
         }
     }
 
-    private void ThroughputLoop()
+    private Dictionary<ConnectionTable.ConnectionKey, int> RefreshConnections()
     {
-        var ct = _cts?.Token ?? CancellationToken.None;
+        // Both callers publish under one lock so an older snapshot cannot replace a newer one.
+        lock (_connGate)
+        {
+            var snapshot = ConnectionTable.Snapshot();
+            Volatile.Write(ref _connSnapshot, snapshot);
+            return snapshot;
+        }
+    }
+
+    private void ThroughputLoop(CancellationToken ct)
+    {
         try
         {
-            while (!ct.IsCancellationRequested)
+            long last = Stopwatch.GetTimestamp();
+            while (!ct.WaitHandle.WaitOne(1000))
             {
-                if (ct.WaitHandle.WaitOne(1000)) break;
-                EmitThroughput();
+                long now = Stopwatch.GetTimestamp();
+                EmitThroughput(Stopwatch.GetElapsedTime(last, now).TotalSeconds);
+                last = now;
             }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
-            Log.Warning(ex, "Throughput emitter faulted");
+            if (!ct.IsCancellationRequested) Log.Warning(ex, "Throughput emitter faulted");
         }
     }
 
-    private void WorkerLoop()
+    private void WorkerLoop(CancellationToken ct)
     {
-        var ct = _cts?.Token ?? CancellationToken.None;
-        IntPtr buffer = Marshal.AllocHGlobal(PacketBufferSize);
-
         try
         {
-            byte[] managedBuf = new byte[PacketBufferSize];
+            // Pinned because the driver holds the address for as long as it waits for a packet.
+            byte[] buffer = GC.AllocateUninitializedArray<byte>(PacketBufferSize, pinned: true);
+            int receiveFailures = 0;
             while (!ct.IsCancellationRequested)
             {
                 var addr = new WinDivertNative.Address();
-                if (!WinDivertNative.WinDivertRecv(_handle, buffer, PacketBufferSize, out uint readLen, ref addr))
+                if (!_driver.Receive(buffer, out int length, ref addr, out int err))
                 {
-                    int err = Marshal.GetLastWin32Error();
                     if (ct.IsCancellationRequested) break;
-                    // 232 = ERROR_NO_DATA (shutdown), 995 = aborted
-                    if (err is 232 or 995) break;
+                    if (FatalReceiveErrors.Contains(err) || ++receiveFailures >= MaxReceiveFailures)
+                        throw new IOException($"Packet capture stopped unexpectedly. (Windows error {err})");
                     Log.Warning("WinDivertRecv failed; err={Err}", err);
-                    Thread.Sleep(5);
+                    Thread.Sleep(ReceiveRetryMilliseconds);
                     continue;
                 }
 
-                if (readLen == 0)
+                receiveFailures = 0;
+                if (length == 0)
                     continue;
 
-                int len = (int)readLen;
-                Marshal.Copy(buffer, managedBuf, 0, len);
-                var parsed = PacketHeaders.Parse(managedBuf.AsSpan(0, len));
+                var parsed = PacketHeaders.Parse(buffer.AsSpan(0, length));
+                var schedule = PacketSchedule.Untracked(Stopwatch.GetTimestamp());
+                if (parsed.IsValid && !TrySchedule(parsed, addr.Outbound, out schedule))
+                    continue;
 
-                long nowTicks = Stopwatch.GetTimestamp();
-                var schedule = PacketSchedule.Untracked(nowTicks);
-                if (parsed.IsValid)
+                var enqueueResult = TryEnqueueDelayedPacket(buffer.AsSpan(0, length), addr, schedule);
+                if (enqueueResult == DelayedEnqueueResult.Enqueued)
+                    continue;
+
+                if (enqueueResult == DelayedEnqueueResult.QueueFull)
                 {
-                    schedule = ApplyRules(parsed, addr.Outbound, nowTicks);
+                    schedule.ReservationBucket?.Refund(schedule.Bytes);
+                    continue;
                 }
 
-                if (schedule.DueTicks > Stopwatch.GetTimestamp())
-                {
-                    var enqueueResult = TryEnqueueDelayedPacket(buffer, readLen, addr, schedule);
-                    if (enqueueResult == DelayedEnqueueResult.Enqueued)
-                        continue;
-
-                    if (enqueueResult == DelayedEnqueueResult.QueueFull)
-                    {
-                        // Do not silently bypass a configured limit. TCP will retransmit and
-                        // reduce its send window; UDP is policed by dropping excess datagrams.
-                        schedule.ReservationBucket?.Refund(schedule.Bytes);
-                        continue;
-                    }
-                }
-
-                if (!WinDivertNative.WinDivertSend(_handle, buffer, readLen, out _, ref addr))
-                {
-                    int err = Marshal.GetLastWin32Error();
-                    Log.Debug("WinDivertSend failed; err={Err} len={Len}", err, readLen);
-                }
+                if (!_driver.Send(buffer, length, ref addr, out err))
+                    Log.Debug("WinDivertSend failed; err={Err} len={Len}", err, length);
                 else
-                {
                     RecordSuccessfulPacket(schedule);
-                }
-
-                if (ct.IsCancellationRequested)
-                    break;
             }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        catch (Exception ex)
         {
-            Log.Error(ex, "WinDivert worker crashed");
-            Volatile.Write(ref _acceptDelayedPackets, false);
-            _cts?.Cancel();
-            RequestDelayedSenderStop(forceDrain: false);
-            SafeClose();
-            SetStatus(EngineStatus.Faulted, ex.Message);
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
+            if (!ct.IsCancellationRequested) Fault(ex);
         }
     }
 
@@ -357,6 +325,7 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
         lock (_delayGate)
         {
             _delayedPackets.Clear();
+            _waiting.Clear();
             _delayedPacketBytes = 0;
             _delayedSequence = 0;
             _acceptDelayedPackets = true;
@@ -378,37 +347,71 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
     }
 
     private DelayedEnqueueResult TryEnqueueDelayedPacket(
-        IntPtr packet,
-        uint packetLen,
+        ReadOnlySpan<byte> packet,
         WinDivertNative.Address address,
         PacketSchedule schedule)
     {
-        if (!Volatile.Read(ref _acceptDelayedPackets))
-            return DelayedEnqueueResult.Stopping;
-
         lock (_delayGate)
         {
             if (!_acceptDelayedPackets || _delayerStopRequested)
-                return DelayedEnqueueResult.Stopping;
+                return DelayedEnqueueResult.SendNow;
+
+            bool hasEarlierPackets = _waiting.TryGetValue(schedule.Flow, out var waiting);
+            if (!hasEarlierPackets && schedule.DueTicks <= Stopwatch.GetTimestamp())
+                return DelayedEnqueueResult.SendNow;
 
             if (_delayedPackets.Count >= MaxDelayedPackets
-                || _delayedPacketBytes + packetLen > MaxDelayedBytes)
+                || _delayedPacketBytes + packet.Length > MaxDelayedBytes)
             {
                 LogDelayBackpressure();
                 return DelayedEnqueueResult.QueueFull;
             }
 
-            int length = checked((int)packetLen);
-            var copy = new byte[length];
-            Marshal.Copy(packet, copy, 0, length);
+            if (waiting is null)
+                _waiting[schedule.Flow] = waiting = new WaitingPackets();
+            waiting.Count++;
+            waiting.LastDueTicks = Math.Max(waiting.LastDueTicks, schedule.DueTicks);
 
-            long sequence = ++_delayedSequence;
-            _delayedPackets.Enqueue(
-                new DelayedPacket(copy, packetLen, address, schedule),
-                new DelayedPacketPriority(schedule.DueTicks, sequence));
-            _delayedPacketBytes += packetLen;
-            Monitor.PulseAll(_delayGate);
+            var priority = new DelayedPacketPriority(waiting.LastDueTicks, ++_delayedSequence);
+            // The sender already wakes for the packet at the head, so only an earlier one needs to wake it.
+            bool isNext = !_delayedPackets.TryPeek(out _, out var head) || priority.CompareTo(head) < 0;
+            _delayedPackets.Enqueue(new DelayedPacket(packet.ToArray(), address, schedule), priority);
+            _delayedPacketBytes += packet.Length;
+            if (isNext) Monitor.PulseAll(_delayGate);
             return DelayedEnqueueResult.Enqueued;
+        }
+    }
+
+    /// <summary>
+    /// Packets already queued were paced by the old rules. Those whose process has since moved to another
+    /// rule, or to none, are sent now instead of being held to a limit that no longer applies.
+    /// </summary>
+    private void ReleasePacketsFromChangedRules(CompiledRules compiled)
+    {
+        lock (_delayGate)
+        {
+            if (_delayedPackets.Count == 0) return;
+
+            long now = Stopwatch.GetTimestamp();
+            var packets = _delayedPackets.UnorderedItems.ToArray();
+            Array.Sort(packets, static (a, b) => a.Priority.CompareTo(b.Priority));
+            _delayedPackets.Clear();
+            foreach (var waiting in _waiting.Values) waiting.LastDueTicks = 0;
+
+            foreach (var (packet, priority) in packets)
+            {
+                var schedule = packet.Schedule;
+                if (schedule.RuleState is { } rule && compiled.MatchByPid(schedule.ProcessId) != rule)
+                {
+                    schedule.ReservationBucket?.Refund(schedule.Bytes);
+                    schedule = schedule with { DueTicks = now, ReservationBucket = null };
+                }
+
+                var waiting = _waiting[schedule.Flow];
+                waiting.LastDueTicks = Math.Max(waiting.LastDueTicks, schedule.DueTicks);
+                _delayedPackets.Enqueue(packet with { Schedule = schedule }, priority with { DueTicks = waiting.LastDueTicks });
+            }
+            Monitor.PulseAll(_delayGate);
         }
     }
 
@@ -416,11 +419,15 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
     {
         try
         {
+            DelayedPacket? sent = null;
             while (true)
             {
                 DelayedPacket packet;
                 lock (_delayGate)
                 {
+                    // Only once a packet has really been sent may the worker send past the queue again.
+                    if (sent is { } done && --_waiting[done.Schedule.Flow].Count == 0)
+                        _waiting.Remove(done.Schedule.Flow);
                     while (!TryDequeueDueDelayedPacket(out packet))
                     {
                         if (_delayerStopRequested && (!_delayerForceDrain || _delayedPackets.Count == 0))
@@ -435,11 +442,12 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
                 }
 
                 SendDelayedPacket(packet);
+                sent = packet;
             }
         }
         catch (Exception ex)
         {
-            Log.Warning(ex, "Delayed-send worker faulted");
+            Fault(ex);
         }
     }
 
@@ -454,7 +462,7 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
             return false;
 
         packet = _delayedPackets.Dequeue();
-        _delayedPacketBytes -= packet.PacketLength;
+        _delayedPacketBytes -= packet.Packet.Length;
         return true;
     }
 
@@ -475,10 +483,9 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
     private void SendDelayedPacket(DelayedPacket packet)
     {
         var address = packet.Address;
-        if (!WinDivertNative.WinDivertSend(_handle, packet.Packet, packet.PacketLength, out _, ref address))
+        if (!_driver.Send(packet.Packet, packet.Packet.Length, ref address, out int err))
         {
-            int err = Marshal.GetLastWin32Error();
-            Log.Debug("Delayed WinDivertSend failed; err={Err} len={Len}", err, packet.PacketLength);
+            Log.Debug("Delayed WinDivertSend failed; err={Err} len={Len}", err, packet.Packet.Length);
         }
         else
         {
@@ -503,56 +510,75 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
     }
 
     /// <summary>
-    /// Look up the owning PID for the local endpoint of <paramref name="p"/>,
-    /// find a matching rule, and reserve tokens. Returns the stopwatch timestamp when the
-    /// packet should be reinjected, along with the metadata recorded after a successful send.
+    /// Look up the owning PID for the local endpoint of <paramref name="p"/>, find a matching rule, and
+    /// reserve tokens. The schedule holds the stopwatch timestamp when the packet should be reinjected
+    /// and the metadata recorded after a successful send. Returns false when the rule's backlog is full.
+    /// The packet is then dropped rather than let past the limit: TCP retransmits and slows down, and
+    /// UDP is policed.
     /// </summary>
-    private PacketSchedule ApplyRules(PacketHeaders.Parsed p, bool outbound, long nowTicks)
+    private bool TrySchedule(PacketHeaders.Parsed p, bool outbound, out PacketSchedule schedule)
     {
         var compiled = Volatile.Read(ref _compiled);
-        var snap = Volatile.Read(ref _connSnapshot);
+        int pid = FindOwner(p, outbound, hasRules: !compiled.IsEmpty);
+        long dueTicks = Stopwatch.GetTimestamp();
+        if (pid is <= 0 or 4)
+        {
+            schedule = PacketSchedule.Untracked(dueTicks);
+            return true;
+        }
 
+        var rule = compiled.MatchByPid(pid);
+        var bucket = outbound ? rule?.UploadBucket : rule?.DownloadBucket;
+        if (bucket is not null)
+        {
+            if (!bucket.TryReserve(p.TotalLength, out dueTicks))
+            {
+                schedule = default;
+                return false;
+            }
+            dueTicks = rule!.LimitDelay(dueTicks);
+        }
+        schedule = new PacketSchedule(dueTicks, pid, p.TotalLength, outbound, rule, bucket);
+        return true;
+    }
+
+    /// <summary>
+    /// Returns the PID that owns the packet's local endpoint, or 0 if none is listed. While rules are
+    /// active, an unknown endpoint is looked up again at once, so a new connection is limited from its
+    /// first packet instead of running free until the next periodic snapshot.
+    /// </summary>
+    private int FindOwner(PacketHeaders.Parsed p, bool outbound, bool hasRules)
+    {
         // Local endpoint = src for outbound, dst for inbound.
-        var localAddr = outbound ? p.SrcAddress : p.DstAddress;
-        int localPort = outbound ? p.SrcPort : p.DstPort;
+        var endpoint = outbound
+            ? new ConnectionTable.ConnectionKey(p.Protocol, p.SrcAddress, p.SrcPort)
+            : new ConnectionTable.ConnectionKey(p.Protocol, p.DstAddress, p.DstPort);
+        int pid = FindOwner(Volatile.Read(ref _connSnapshot), endpoint);
+        if (pid > 0 || !hasRules) return pid;
 
+        // Some traffic never has an owner. Rescan at most once per endpoint between periodic snapshots,
+        // and spend no more than about a tenth of this thread's time on it.
+        int sweep = Volatile.Read(ref _connSweep);
+        if (sweep != _rescannedSweep)
+        {
+            _rescannedSweep = sweep;
+            _rescannedEndpoints.Clear();
+        }
+        long started = Stopwatch.GetTimestamp();
+        if (started < _nextRescanTicks || !_rescannedEndpoints.Add(endpoint)) return 0;
+
+        pid = FindOwner(RefreshConnections(), endpoint);
+        long finished = Stopwatch.GetTimestamp();
+        _nextRescanTicks = finished + Math.Max(10 * (finished - started), Stopwatch.Frequency / 100);
+        return pid;
+    }
+
+    private static int FindOwner(Dictionary<ConnectionTable.ConnectionKey, int> snapshot, ConnectionTable.ConnectionKey endpoint)
+    {
         // Try exact match first, then the address-family wildcard listener entry.
-        int pid = -1;
-        if (snap.TryGetValue(new ConnectionTable.ConnectionKey(p.Protocol, localAddr, localPort), out var found))
-            pid = found;
-        else if (snap.TryGetValue(
-                     new ConnectionTable.ConnectionKey(
-                         p.Protocol,
-                         localAddr.AddressFamily == AddressFamily.InterNetworkV6
-                             ? System.Net.IPAddress.IPv6Any
-                             : System.Net.IPAddress.Any,
-                         localPort),
-                     out var anyFound))
-            pid = anyFound;
-
-        int bytes = p.TotalLength;
-        if (pid <= 0 || pid == 4)
-            return PacketSchedule.Untracked(nowTicks);
-
-        if (compiled.IsEmpty)
-            return new PacketSchedule(nowTicks, pid, bytes, outbound, null, null);
-
-        var ruleState = compiled.MatchByPid(pid);
-        if (ruleState is null)
-            return new PacketSchedule(nowTicks, pid, bytes, outbound, null, null);
-
-        if (outbound)
-        {
-            if (ruleState.UploadBucket is { } up)
-                return new PacketSchedule(ruleState.LimitDelay(up.Reserve(bytes)), pid, bytes, true, ruleState, up);
-        }
-        else
-        {
-            if (ruleState.DownloadBucket is { } down)
-                return new PacketSchedule(ruleState.LimitDelay(down.Reserve(bytes)), pid, bytes, false, ruleState, down);
-        }
-
-        return new PacketSchedule(nowTicks, pid, bytes, outbound, ruleState, null);
+        if (snapshot.TryGetValue(endpoint, out int pid)) return pid;
+        var any = endpoint.LocalAddress.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
+        return snapshot.GetValueOrDefault(endpoint with { LocalAddress = any });
     }
 
     private void RecordSuccessfulPacket(PacketSchedule schedule)
@@ -567,26 +593,29 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
         {
             Interlocked.Add(ref counters.UploadBytes, schedule.Bytes);
             if (schedule.RuleState is { } rule)
-                Interlocked.Add(ref rule.UploadBytesThisSecond, schedule.Bytes);
+                Interlocked.Add(ref rule.UploadBytesSinceEmit, schedule.Bytes);
         }
         else
         {
             Interlocked.Add(ref counters.DownloadBytes, schedule.Bytes);
             if (schedule.RuleState is { } rule)
-                Interlocked.Add(ref rule.DownloadBytesThisSecond, schedule.Bytes);
+                Interlocked.Add(ref rule.DownloadBytesSinceEmit, schedule.Bytes);
         }
     }
 
-    private void EmitThroughput()
+    private void EmitThroughput(double seconds)
     {
+        // The timer runs slightly long, so counting its bytes as one second would overstate every rate.
+        long PerSecond(long bytes) => (long)Math.Round(bytes / Math.Max(seconds, 0.001));
+
         var ruleHandler = Throughput;
         if (ruleHandler is not null)
         {
             var compiled = Volatile.Read(ref _compiled);
             foreach (var (id, state) in compiled.AllStates())
             {
-                long down = Interlocked.Exchange(ref state.DownloadBytesThisSecond, 0);
-                long up = Interlocked.Exchange(ref state.UploadBytesThisSecond, 0);
+                long down = PerSecond(Interlocked.Exchange(ref state.DownloadBytesSinceEmit, 0));
+                long up = PerSecond(Interlocked.Exchange(ref state.UploadBytesSinceEmit, 0));
                 try { ruleHandler(this, new EngineThroughputEventArgs(id, down, up)); }
                 catch (Exception ex) { Log.Warning(ex, "Throughput handler threw"); }
             }
@@ -602,8 +631,8 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
             {
                 samples.Add(new ProcessThroughputSample(
                     pid,
-                    Interlocked.Read(ref c.DownloadBytes),
-                    Interlocked.Read(ref c.UploadBytes)));
+                    PerSecond(Interlocked.Read(ref c.DownloadBytes)),
+                    PerSecond(Interlocked.Read(ref c.UploadBytes))));
             }
             try { procHandler(this, new ProcessThroughputEventArgs(samples)); }
             catch (Exception ex) { Log.Warning(ex, "ProcessThroughput handler threw"); }
@@ -621,7 +650,16 @@ internal enum DelayedEnqueueResult
 {
     Enqueued,
     QueueFull,
-    Stopping,
+    SendNow,
+}
+
+/// <summary>The unit that keeps its packet order: all traffic of one process in one direction.</summary>
+internal readonly record struct PacketFlow(int ProcessId, bool Outbound);
+
+internal sealed class WaitingPackets
+{
+    public int Count;
+    public long LastDueTicks;
 }
 
 internal readonly record struct PacketSchedule(
@@ -632,12 +670,13 @@ internal readonly record struct PacketSchedule(
     RuleState? RuleState,
     TokenBucket? ReservationBucket)
 {
+    public PacketFlow Flow => new(ProcessId, Outbound);
+
     public static PacketSchedule Untracked(long dueTicks) => new(dueTicks, -1, 0, false, null, null);
 }
 
 internal readonly record struct DelayedPacket(
     byte[] Packet,
-    uint PacketLength,
     WinDivertNative.Address Address,
     PacketSchedule Schedule);
 
@@ -661,14 +700,18 @@ internal sealed class CompiledRules
 
     public bool IsEmpty => _states.Length == 0;
 
-    public static CompiledRules Build(IReadOnlyList<BandwidthRule> rules)
+    /// <summary>
+    /// Compiles the active rules. Rules that did not change keep their state from <paramref name="previous"/>,
+    /// so editing one rule does not hand every other limited app a fresh burst.
+    /// </summary>
+    public static CompiledRules Build(IReadOnlyList<BandwidthRule> rules, CompiledRules? previous = null)
     {
         var list = new List<RuleState>(rules.Count);
         foreach (var r in rules)
         {
             if (!r.Enabled || r.IsExpired(DateTimeOffset.UtcNow)) continue;
             if (r.DownloadBytesPerSecond <= 0 && r.UploadBytesPerSecond <= 0) continue;
-            list.Add(new RuleState(r));
+            list.Add(previous?._states.FirstOrDefault(s => s.Represents(r)) ?? new RuleState(r));
         }
         return new CompiledRules(list.ToArray());
     }
@@ -698,15 +741,24 @@ internal sealed class RuleState
     private const int MaximumBurstBytes = 256 * 1024;
     private const double BurstWindowSeconds = 0.05;
 
+    // How much of a limited app's traffic may wait in one direction: one second at its cap. Without a
+    // limit an app that offers more than its cap falls further and further behind. The minimum keeps
+    // very low caps from dropping ordinary bursts, and the maximum leaves queue space for other rules.
+    private const double BacklogSeconds = 1;
+    private const int MinimumBacklogBytes = 128 * 1024;
+    private const int MaximumBacklogBytes = 8 * 1024 * 1024;
+
     public Guid RuleId { get; }
     public TokenBucket? DownloadBucket { get; }
     public TokenBucket? UploadBucket { get; }
 
-    public long DownloadBytesThisSecond;
-    public long UploadBytesThisSecond;
+    public long DownloadBytesSinceEmit;
+    public long UploadBytesSinceEmit;
 
     private readonly RuleMatchKind _kind;
     private readonly string _value;
+    private readonly long _downloadBytesPerSecond;
+    private readonly long _uploadBytesPerSecond;
     private readonly DateTimeOffset? _expiresAtUtc;
     private long _queuedDeadlineTicks;
 
@@ -720,18 +772,26 @@ internal sealed class RuleState
         _kind = r.MatchKind;
         _value = RuleMatchNormalizer.NormalizeForComparison(r.MatchKind, r.MatchValue);
         _expiresAtUtc = r.ExpiresAtUtc;
-
-        if (r.DownloadBytesPerSecond > 0)
-            DownloadBucket = new TokenBucket(r.DownloadBytesPerSecond, CalculateBurstCapacity(r.DownloadBytesPerSecond));
-        if (r.UploadBytesPerSecond > 0)
-            UploadBucket = new TokenBucket(r.UploadBytesPerSecond, CalculateBurstCapacity(r.UploadBytesPerSecond));
+        _downloadBytesPerSecond = r.DownloadBytesPerSecond;
+        _uploadBytesPerSecond = r.UploadBytesPerSecond;
+        DownloadBucket = CreateBucket(r.DownloadBytesPerSecond);
+        UploadBucket = CreateBucket(r.UploadBytesPerSecond);
     }
 
-    private static double CalculateBurstCapacity(long bytesPerSecond)
-        => Math.Clamp(
-            Math.Ceiling(bytesPerSecond * BurstWindowSeconds),
-            MinimumBurstBytes,
-            MaximumBurstBytes);
+    private static TokenBucket? CreateBucket(long bytesPerSecond)
+        => bytesPerSecond <= 0 ? null : new TokenBucket(
+            bytesPerSecond,
+            capacity: Math.Clamp(Math.Ceiling(bytesPerSecond * BurstWindowSeconds), MinimumBurstBytes, MaximumBurstBytes),
+            maxBacklog: Math.Clamp(bytesPerSecond * BacklogSeconds, MinimumBacklogBytes, MaximumBacklogBytes));
+
+    /// <summary>True if this state enforces exactly what <paramref name="r"/> asks for.</summary>
+    public bool Represents(BandwidthRule r) =>
+        RuleId == r.Id
+        && _kind == r.MatchKind
+        && _expiresAtUtc == r.ExpiresAtUtc
+        && _downloadBytesPerSecond == r.DownloadBytesPerSecond
+        && _uploadBytesPerSecond == r.UploadBytesPerSecond
+        && string.Equals(_value, RuleMatchNormalizer.NormalizeForComparison(r.MatchKind, r.MatchValue), StringComparison.OrdinalIgnoreCase);
 
     public bool Matches(int pid)
     {
@@ -753,21 +813,12 @@ internal sealed class RuleState
                     break;
 
                 case RuleMatchKind.ExecutableName:
-                {
-                    using var p = Process.GetProcessById(pid);
-                    var name = p.ProcessName;
-                    result = string.Equals(name, _value, StringComparison.OrdinalIgnoreCase);
+                    result = string.Equals(GetProcessName(pid), _value, StringComparison.OrdinalIgnoreCase);
                     break;
-                }
 
                 case RuleMatchKind.ExecutablePath:
-                {
-                    using var p = Process.GetProcessById(pid);
-                    string? path = null;
-                    try { path = p.MainModule?.FileName; } catch { }
-                    result = path is not null && string.Equals(path, _value, StringComparison.OrdinalIgnoreCase);
+                    result = MatchesPath(pid);
                     break;
-                }
             }
         }
         catch (ArgumentException)
@@ -784,6 +835,23 @@ internal sealed class RuleState
 
         _pidMatchCache[pid] = new PidMatchCacheEntry(result, now);
         return result;
+    }
+
+    private static string GetProcessName(int pid)
+    {
+        if (ProcessImage.GetFileName(pid) is { } file)
+            return RuleMatchNormalizer.NormalizeForComparison(RuleMatchKind.ExecutableName, file);
+        using var p = Process.GetProcessById(pid);
+        return p.ProcessName;
+    }
+
+    private bool MatchesPath(int pid)
+    {
+        if (string.Equals(ProcessImage.GetPath(pid), _value, StringComparison.OrdinalIgnoreCase)) return true;
+        // A rule may hold the path the program was started with. That one differs, file name included, if it
+        // was a link or if the program has renamed its own file since.
+        using var p = Process.GetProcessById(pid);
+        return string.Equals(p.MainModule?.FileName, _value, StringComparison.OrdinalIgnoreCase);
     }
 
     // Even packets already paced by this rule may only be held until its deadline.

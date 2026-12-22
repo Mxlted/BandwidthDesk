@@ -22,6 +22,11 @@ public static class ConnectionTable
 
     private const int TCP_TABLE_OWNER_PID_ALL = 5;
     private const int UDP_TABLE_OWNER_PID = 1;
+    private const uint ERROR_INSUFFICIENT_BUFFER = 122;
+
+    // Room for about 2,700 IPv4 TCP connections, so an ordinary snapshot needs one call per table.
+    private const int InitialTableBytes = 64 * 1024;
+    private const int MaxReadAttempts = 5;
 
     [DllImport("iphlpapi.dll", SetLastError = true)]
     private static extern uint GetExtendedTcpTable(IntPtr pTcpTable, ref int pdwSize, bool bOrder, int ulAf, int tableClass, uint reserved);
@@ -77,17 +82,25 @@ public static class ConnectionTable
 
     /// <summary>
     /// Snapshots current TCP+UDP IPv4 and IPv6 connections and returns a
-    /// (protocol, local address, local port) -> PID map.
+    /// (protocol, local address, local port) -> PID map. Entries Windows lists without an owner are left out.
     /// </summary>
     public static Dictionary<ConnectionKey, int> Snapshot()
     {
         var map = new Dictionary<ConnectionKey, int>(256);
         try
         {
-            FillTcp4(map);
-            FillUdp4(map);
-            FillTcp6(map);
-            FillUdp6(map);
+            ReadRows<MIB_TCPROW_OWNER_PID>(
+                (IntPtr buffer, ref int size) => GetExtendedTcpTable(buffer, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0),
+                row => Add(map, ProtocolType.Tcp, new IPAddress(row.localAddr), row.localPort, row.owningPid));
+            ReadRows<MIB_UDPROW_OWNER_PID>(
+                (IntPtr buffer, ref int size) => GetExtendedUdpTable(buffer, ref size, false, AF_INET, UDP_TABLE_OWNER_PID, 0),
+                row => Add(map, ProtocolType.Udp, new IPAddress(row.localAddr), row.localPort, row.owningPid));
+            ReadRows<MIB_TCP6ROW_OWNER_PID>(
+                (IntPtr buffer, ref int size) => GetExtendedTcpTable(buffer, ref size, false, AF_INET6, TCP_TABLE_OWNER_PID_ALL, 0),
+                row => Add(map, ProtocolType.Tcp, new IPAddress(row.localAddr), row.localPort, row.owningPid));
+            ReadRows<MIB_UDP6ROW_OWNER_PID>(
+                (IntPtr buffer, ref int size) => GetExtendedUdpTable(buffer, ref size, false, AF_INET6, UDP_TABLE_OWNER_PID, 0),
+                row => Add(map, ProtocolType.Udp, new IPAddress(row.localAddr), row.localPort, row.owningPid));
         }
         catch (Exception ex)
         {
@@ -96,123 +109,47 @@ public static class ConnectionTable
         return map;
     }
 
-    private static void FillTcp4(Dictionary<ConnectionKey, int> map)
+    private static void Add(Dictionary<ConnectionKey, int> map, ProtocolType protocol, IPAddress address, uint port, uint owner)
     {
-        int size = 0;
-        GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
-        if (size <= 0) return;
-
-        IntPtr buf = Marshal.AllocHGlobal(size);
-        try
-        {
-            var rc = GetExtendedTcpTable(buf, ref size, false, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
-            if (rc != 0) return;
-
-            int count = Marshal.ReadInt32(buf);
-            int rowSize = Marshal.SizeOf<MIB_TCPROW_OWNER_PID>();
-            IntPtr cursor = IntPtr.Add(buf, 4);
-            for (int i = 0; i < count; i++)
-            {
-                var row = Marshal.PtrToStructure<MIB_TCPROW_OWNER_PID>(cursor);
-                var addr = new IPAddress(row.localAddr);
-                var port = NtoHsPort(row.localPort);
-                map[new ConnectionKey(ProtocolType.Tcp, addr, port)] = (int)row.owningPid;
-                cursor = IntPtr.Add(cursor, rowSize);
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buf);
-        }
+        // Closed connections in TIME_WAIT are listed with PID 0. A server's closed connections share its
+        // port with the live ones, so recording them would hide the process that still owns the port.
+        if (owner == 0) return;
+        map[new ConnectionKey(protocol, address, NtoHsPort(port))] = (int)owner;
     }
 
-    private static void FillUdp4(Dictionary<ConnectionKey, int> map)
+    private delegate uint TableQuery(IntPtr buffer, ref int size);
+
+    /// <summary>
+    /// Reads one owner table. The table can grow while it is being read, so retry with the size Windows
+    /// asks for instead of returning a snapshot that is missing every socket of that kind.
+    /// </summary>
+    private static void ReadRows<TRow>(TableQuery query, Action<TRow> add) where TRow : struct
     {
-        int size = 0;
-        GetExtendedUdpTable(IntPtr.Zero, ref size, false, AF_INET, UDP_TABLE_OWNER_PID, 0);
-        if (size <= 0) return;
-
-        IntPtr buf = Marshal.AllocHGlobal(size);
-        try
+        int size = InitialTableBytes;
+        for (int attempt = 0; attempt < MaxReadAttempts; attempt++)
         {
-            var rc = GetExtendedUdpTable(buf, ref size, false, AF_INET, UDP_TABLE_OWNER_PID, 0);
-            if (rc != 0) return;
-
-            int count = Marshal.ReadInt32(buf);
-            int rowSize = Marshal.SizeOf<MIB_UDPROW_OWNER_PID>();
-            IntPtr cursor = IntPtr.Add(buf, 4);
-            for (int i = 0; i < count; i++)
+            int capacity = size;
+            IntPtr buffer = Marshal.AllocHGlobal(capacity);
+            try
             {
-                var row = Marshal.PtrToStructure<MIB_UDPROW_OWNER_PID>(cursor);
-                var addr = new IPAddress(row.localAddr);
-                var port = NtoHsPort(row.localPort);
-                map[new ConnectionKey(ProtocolType.Udp, addr, port)] = (int)row.owningPid;
-                cursor = IntPtr.Add(cursor, rowSize);
+                uint error = query(buffer, ref size);
+                if (error == ERROR_INSUFFICIENT_BUFFER)
+                {
+                    size = Math.Max(size, capacity) + InitialTableBytes;
+                    continue;
+                }
+                if (error != 0) return;
+
+                int count = Marshal.ReadInt32(buffer);
+                int rowSize = Marshal.SizeOf<TRow>();
+                for (int i = 0; i < count; i++)
+                    add(Marshal.PtrToStructure<TRow>(IntPtr.Add(buffer, 4 + i * rowSize)));
+                return;
             }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buf);
-        }
-    }
-
-    private static void FillTcp6(Dictionary<ConnectionKey, int> map)
-    {
-        int size = 0;
-        GetExtendedTcpTable(IntPtr.Zero, ref size, false, AF_INET6, TCP_TABLE_OWNER_PID_ALL, 0);
-        if (size <= 0) return;
-
-        IntPtr buf = Marshal.AllocHGlobal(size);
-        try
-        {
-            var rc = GetExtendedTcpTable(buf, ref size, false, AF_INET6, TCP_TABLE_OWNER_PID_ALL, 0);
-            if (rc != 0) return;
-
-            int count = Marshal.ReadInt32(buf);
-            int rowSize = Marshal.SizeOf<MIB_TCP6ROW_OWNER_PID>();
-            IntPtr cursor = IntPtr.Add(buf, 4);
-            for (int i = 0; i < count; i++)
+            finally
             {
-                var row = Marshal.PtrToStructure<MIB_TCP6ROW_OWNER_PID>(cursor);
-                var addr = new IPAddress(row.localAddr);
-                var port = NtoHsPort(row.localPort);
-                map[new ConnectionKey(ProtocolType.Tcp, addr, port)] = (int)row.owningPid;
-                cursor = IntPtr.Add(cursor, rowSize);
+                Marshal.FreeHGlobal(buffer);
             }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buf);
-        }
-    }
-
-    private static void FillUdp6(Dictionary<ConnectionKey, int> map)
-    {
-        int size = 0;
-        GetExtendedUdpTable(IntPtr.Zero, ref size, false, AF_INET6, UDP_TABLE_OWNER_PID, 0);
-        if (size <= 0) return;
-
-        IntPtr buf = Marshal.AllocHGlobal(size);
-        try
-        {
-            var rc = GetExtendedUdpTable(buf, ref size, false, AF_INET6, UDP_TABLE_OWNER_PID, 0);
-            if (rc != 0) return;
-
-            int count = Marshal.ReadInt32(buf);
-            int rowSize = Marshal.SizeOf<MIB_UDP6ROW_OWNER_PID>();
-            IntPtr cursor = IntPtr.Add(buf, 4);
-            for (int i = 0; i < count; i++)
-            {
-                var row = Marshal.PtrToStructure<MIB_UDP6ROW_OWNER_PID>(cursor);
-                var addr = new IPAddress(row.localAddr);
-                var port = NtoHsPort(row.localPort);
-                map[new ConnectionKey(ProtocolType.Udp, addr, port)] = (int)row.owningPid;
-                cursor = IntPtr.Add(cursor, rowSize);
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buf);
         }
     }
 

@@ -11,6 +11,13 @@ internal static class Program
 {
     private static async Task Main(string[] args)
     {
+        if (args is ["--wait"])
+        {
+            // EngineChecks starts a copy like this to have another process to look up.
+            Console.WriteLine("ready");
+            Console.In.ReadToEnd();
+            return;
+        }
         var root = Path.Combine(Path.GetTempPath(), "BandwidthDesk-tests-" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(root);
         try
@@ -28,6 +35,7 @@ internal static class Program
             await RuleFeatureChecks.Run(root);
             await ScheduleChecks.Run(root);
             CheckRateInputs();
+            EngineChecks.Run();
             DashboardChecks.Run();
             Console.WriteLine("All regression checks passed.");
         }

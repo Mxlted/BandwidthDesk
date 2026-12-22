@@ -139,7 +139,7 @@ Duplicate imports receive unique names, including profiles with long names. Conc
 
 ### Regression checks
 
-Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` for the regression suite. It checks priority, timer expiry and renewal, queued deadlines, weekly scheduling, missed switches, daylight-saving transitions, profile compatibility, rule storage, rate entry, and dashboard updates using temporary data folders.
+Run `dotnet run --project tests/BandwidthDesk.RegressionTests -c Release` for the regression suite. It checks priority, timer expiry and renewal, queued deadlines, weekly scheduling, missed switches, daylight-saving transitions, profile compatibility, rule storage, rate entry, and dashboard updates using temporary data folders. It also runs the engine on an in-memory stand-in for the driver to check packet order, backlogs, new connections, rule changes, and recovery from a failed capture.
 
 For the live driver check, build Release and run `tests\BandwidthDesk.RegressionTests\bin\Release\net9.0-windows10.0.22000.0\BandwidthDesk.RegressionTests.exe --live-loopback` from an administrator terminal. It times 96 KiB loopback transfers through overlapping rules, expiry, and a scheduled switch, then stops capture. The default suite runs without starting the driver.
 
@@ -147,7 +147,7 @@ For the live driver check, build Release and run `tests\BandwidthDesk.Regression
 
 ## How it works (the short version)
 
-The app sits between Windows and your network card, looking at IPv4 and IPv6 TCP/UDP packets going in or out. For each packet it figures out which program owns it, checks if you have a rule for that program, and if so passes the packet through a "token bucket" that paces it to your chosen speed limit. Packets that need pacing are copied into a bounded delayed-send queue and reinjected when due, so unrelated packets can keep moving through the capture loop. The live figures count packets that were successfully reinjected, so they reflect effective shaped traffic rather than queue intake. The remote side notices the slowdown and naturally throttles itself.
+The app sits between Windows and your network card, looking at IPv4 and IPv6 TCP/UDP packets going in or out. For each packet it figures out which program owns it, checks if you have a rule for that program, and if so passes the packet through a "token bucket" that paces it to your chosen speed limit. Packets that need pacing are copied into a bounded delayed-send queue and reinjected when due, so unrelated packets can keep moving through the capture loop. A program's packets leave in the order they arrived, and about one second of traffic can wait per rule and direction. Anything beyond that is dropped, so the sending side notices and slows down. The live figures count packets that were successfully reinjected, so they reflect effective shaped traffic rather than queue intake.
 
 A separate background thread measures real throughput per program once a second, which is what feeds the live numbers in the UI even when no rule is matching.
 
@@ -187,9 +187,9 @@ If something's misbehaving, the log file is the first place to check. Every rule
 
 * **No system / kernel traffic.** Anything owned by PID 0 or 4 (the kernel itself) can't be matched to a rule.
 * **One rule per program wins.** The first matching rule is used. There's no chaining.
-* **Best-effort PID matching.** The process-to-port lookup refreshes about every 250ms, so very short bursts may slip through before a rule catches them.
+* **Best-effort PID matching.** A new connection is looked up when its first packet arrives. If many open at the same moment, a few packets may slip through before a rule catches them.
 * **PID recycling.** Windows reuses process IDs. Match results are cached by PID for about 10 seconds, so restarted processes can be briefly mis-attributed.
-* **Bounded delay queue.** If the delayed-send queue is saturated, excess limited traffic is dropped rather than allowed to bypass the cap. TCP retransmission/backoff normally absorbs this; rate-limited UDP can lose datagrams under sustained overload.
+* **Limited traffic can be dropped.** Each rule holds about one second of traffic per direction (at least 128 KiB, at most 8 MiB). Anything beyond that is dropped rather than allowed past the cap. TCP resends it and slows down; rate-limited UDP loses datagrams under sustained overload.
 * **Needs admin.** Without elevation the UI is read-only as far as the engine is concerned. Limits aren't enforced.
 
 ---

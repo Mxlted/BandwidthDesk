@@ -102,18 +102,9 @@ internal static class WinDivertNative
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool WinDivertRecv(
         IntPtr handle,
-        IntPtr packet,
+        [Out] byte[] packet,
         uint packetLen,
         out uint readLen,
-        ref Address address);
-
-    [DllImport(Dll, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool WinDivertSend(
-        IntPtr handle,
-        IntPtr packet,
-        uint packetLen,
-        out uint sendLen,
         ref Address address);
 
     [DllImport(Dll, SetLastError = true)]
