@@ -15,7 +15,6 @@ public sealed class ProcessService
 
     // Reading a module list and version resource is most of the cost of a scan, and neither changes while
     // a process runs. Each process is read once and forgotten after the first scan it is missing from.
-    private readonly object _gate = new();
     private Dictionary<(int ProcessId, string Image), Executable> _executables = new();
 
     /// <summary>
@@ -23,11 +22,6 @@ public sealed class ProcessService
     /// Skips System Idle Process (PID 0). Best-effort: some processes refuse even limited access.
     /// </summary>
     public IReadOnlyList<ProcessInfo> GetProcesses(bool includeSystem = false)
-    {
-        lock (_gate) return ScanProcesses(includeSystem);
-    }
-
-    private List<ProcessInfo> ScanProcesses(bool includeSystem)
     {
         var result = new List<ProcessInfo>(256);
         var executables = new Dictionary<(int ProcessId, string Image), Executable>(_executables.Count);

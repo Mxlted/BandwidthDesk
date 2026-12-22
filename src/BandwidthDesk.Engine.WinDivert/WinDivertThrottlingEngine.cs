@@ -137,9 +137,9 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
         }
     }
 
-    private static Thread StartThread(string name, Action body)
+    private static Thread StartThread(string name, ThreadStart body)
     {
-        var thread = new Thread(() => body()) { Name = name, IsBackground = true };
+        var thread = new Thread(body) { Name = name, IsBackground = true };
         thread.Start();
         return thread;
     }
@@ -606,7 +606,7 @@ public sealed class WinDivertThrottlingEngine : IThrottlingEngine
     private void EmitThroughput(double seconds)
     {
         // The timer runs slightly long, so counting its bytes as one second would overstate every rate.
-        long PerSecond(long bytes) => (long)Math.Round(bytes / Math.Max(seconds, 0.001));
+        long PerSecond(long bytes) => (long)Math.Round(bytes / seconds);
 
         var ruleHandler = Throughput;
         if (ruleHandler is not null)

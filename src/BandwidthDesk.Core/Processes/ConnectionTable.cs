@@ -128,14 +128,13 @@ public static class ConnectionTable
         int size = InitialTableBytes;
         for (int attempt = 0; attempt < MaxReadAttempts; attempt++)
         {
-            int capacity = size;
-            IntPtr buffer = Marshal.AllocHGlobal(capacity);
+            IntPtr buffer = Marshal.AllocHGlobal(size);
             try
             {
                 uint error = query(buffer, ref size);
                 if (error == ERROR_INSUFFICIENT_BUFFER)
                 {
-                    size = Math.Max(size, capacity) + InitialTableBytes;
+                    size += InitialTableBytes;
                     continue;
                 }
                 if (error != 0) return;

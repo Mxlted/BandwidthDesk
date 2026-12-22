@@ -41,7 +41,6 @@ public static class ProcessImage
 
     private static string? Query(int processId, uint flags)
     {
-        if (processId <= 0) return null;
         var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
         if (process == IntPtr.Zero) return null;
         try
